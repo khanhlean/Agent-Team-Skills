@@ -1,11 +1,32 @@
 {
   "v": 1,
-  "generated": null,
+  "generated": "2026-12-21T04:56:59",
   "rules": {
     "weight_outcome": 0.6,
     "min_samples": 10,
     "min_machines": 2,
     "half_life_days": 60
   },
-  "entries": []
+  "entries": [
+    {
+      "role": "coder",
+      "stack": "-",
+      "ranking": [
+        {
+          "vendor": "codex",
+          "model": "gpt-6.3-astra",
+          "score": 5.0,
+          "pass_rate": 1.0,
+          "n": 3,
+          "errors": 0,
+          "machines": 1,
+          "blind_rate": 1.0,
+          "avg_seconds": null,
+          "avg_cost_usd": null,
+          "status": "provisional"
+        }
+      ],
+      "recommend": null
+    }
+  ]
 }
