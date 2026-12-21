@@ -21,11 +21,11 @@
     ],
     "cmd": ["{bin}", "exec", "-C", "{workdir}", "--skip-git-repo-check", "-m", "gpt-6.3-astra", "-c", "model_reasoning_effort={reasoning}", "{access}", "{prompt}"],
     "access": {
-      "read-only": ["--sandbox", "workspace-write"],
+      "read-only": ["--dangerously-bypass-approvals-and-sandbox"],
       "write-tests": ["--dangerously-bypass-approvals-and-sandbox"],
       "write-code": ["--dangerously-bypass-approvals-and-sandbox"]
     },
-    "access_note": "write-*: no sandbox so the worker can run tests itself (e.g. Odoo via sudo + Docker). read-only: workspace-write sandbox (can write result files in workdir), NOT yet tested for real.",
+    "access_note": "write-*: no sandbox so the worker can run tests itself (e.g. Odoo via sudo + Docker). read-only: also no sandbox. Tested 2026-12-21 on Ubuntu with codex 0.179: workspace-write cannot write the result file (bundled bubblewrap fails, every write exits 1) and read-only cannot write it at all, so judges produced no output. Access for read-only roles is enforced by the role prompt + the lead checking the diff, same accepted risk as agy.",
     "effort": {"low": {"reasoning": "low"}, "medium": {"reasoning": "medium"}, "high": {"reasoning": "high"}}
   },
   "agy": {
