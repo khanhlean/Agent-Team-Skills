@@ -1,0 +1,18 @@
+{
+  "name": "doc",
+  "description": "Documents others read and act on (proposals, board reports, solution architecture, SOPs, handover docs, training material): reader brief -> sourced facts -> lead drafts -> doc_critic critiques from the reader's point of view -> revise -> user approves. Workers do not ghost-write; the lead keeps the user's voice. Sending it out is the user's job.",
+  "levels": {
+    "S": "Short internal document (README, how-to, small handover note).",
+    "M": "Document others follow or decide on: proposal, report, SOP, training material.",
+    "L": "For the board, clients or partners; contains financial figures, commitments, or legal/contractual constraints."
+  },
+  "effort": {"S": "low", "M": "medium", "L": "high"},
+  "steps": [
+    {"id": "brief", "lead": "Write brief.md: the reader (role, technical level, link to their profile in the knowledge base if any), what they must do/decide after reading, structure (board: Hook -> Evidence -> Business impact -> Recommendation; non-IT staff: numbered steps), length, deadline, allowed data sources, voice (the user's writing-style guide / team guidelines)."},
+    {"id": "research", "lead": "Collect sourced facts into facts.md: every figure/claim has a source (document, system, date checked), separating fact / inference / assumption. For Internet lookups use the research skill and record versions and dates. Missing data is marked 'To be supplied', never estimated.", "levels": ["M", "L"]},
+    {"id": "draft", "lead": "Write the draft from the brief and facts.md in the user's voice from the start, self-checking against the 'sounds like AI' list in the writing-style guide. Save draft.md."},
+    {"id": "critique", "role": "doc_critic", "output": "critique.md", "levels": ["M", "L"]},
+    {"id": "revise", "lead": "Revise per the critique: fix what you agree with, record why for what you do not. Business questions from the critic go to the user; do not answer them yourself.", "levels": ["M", "L"]},
+    {"id": "approve", "lead": "Present the final version to the user, the critic's points not accepted and why, and the 'To be supplied' items. Sending email/messages, publishing or presenting is the user's job. Record: save to the right place in the knowledge base/repo, a lessons-learned entry about the reader if any, plus 'kit.py report'.", "gate": "user"}
+  ]
+}

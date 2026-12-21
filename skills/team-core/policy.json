@@ -1,0 +1,29 @@
+{
+  "_note": "Shared rules for every workflow. max_failures_per_step: maximum calls for one step (the next call uses the next vendor if any remain); when exhausted, stop and tell the user. timeout_minutes: per CLI call. same_vendor_fallback: when no other vendor is usable (CLI missing or call failed), the role must still run independently on the same vendor via a fresh CLI process (clean context, like a subagent), ranked after other vendors, logged as diversity=same-vendor with a warning in the report.",
+  "max_failures_per_step": 2,
+  "timeout_minutes": 60,
+  "same_vendor_fallback": true,
+  "_note_scoring": "Shared scoring: kit.py score writes data/scores/<machine>.jsonl (no task content); CI runs kit.py aggregate to produce data/leaderboard.json. Score = weight_outcome*outcome(pass=1) + (1-weight_outcome)*judge (criteria 1-5, normalised to 0-1), x5. Weights decay with half_life_days counted from the newest row. confirmed once min_samples and min_machines are met. blind_terms: roles with must_differ_from reject context that mentions a vendor/model name.",
+  "scoring": {
+    "criteria": [
+      "correctness",
+      "completeness",
+      "format"
+    ],
+    "weight_outcome": 0.6,
+    "min_samples": 10,
+    "min_machines": 2,
+    "half_life_days": 60,
+    "blind_terms": [
+      "anthropic",
+      "openai",
+      "gemini",
+      "google deepmind",
+      "gpt-",
+      "opus",
+      "sonnet",
+      "haiku",
+      "antigravity"
+    ]
+  }
+}

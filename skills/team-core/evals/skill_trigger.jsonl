@@ -1,0 +1,30 @@
+{"id": "code-1", "split": "dev", "prompt": "add an expected delivery date field to sale.order, show it on the form, with tests", "expect": ["team-code", "tdd"]}
+{"id": "code-2", "split": "dev", "prompt": "module stock_custom bị lỗi khi validate phiếu xuất, sửa giúp tôi", "expect": ["team-code", "diagnosing-bugs"]}
+{"id": "code-3", "split": "holdout", "prompt": "write an endpoint that creates a customer in Odoo from the website form", "expect": ["team-code", "tdd"]}
+{"id": "ops-1", "split": "dev", "prompt": "upgrade postgres 14 to 16 on the company's Odoo server", "expect": ["team-ops"]}
+{"id": "ops-2", "split": "dev", "prompt": "server Odoo của công ty bị lỗi 500 từ sáng, xử lý giúp tôi", "expect": ["team-ops", "team-core"]}
+{"id": "ops-3", "split": "holdout", "prompt": "reconfigure the site-to-site VPN between the two branch offices", "expect": ["team-ops"]}
+{"id": "ai-1", "split": "dev", "prompt": "the customer support chatbot keeps getting the warranty policy wrong, please improve it", "expect": ["team-ai"]}
+{"id": "ai-2", "split": "dev", "prompt": "nên dùng model nào cho bot tra SOP nội bộ, so sánh có số liệu giúp tôi", "expect": ["team-ai"]}
+{"id": "ai-3", "split": "holdout", "prompt": "our procedure lookup bot keeps inventing clause numbers, how do we reduce that", "expect": ["team-ai"]}
+{"id": "data-1", "split": "dev", "prompt": "build a November revenue report by branch from Odoo", "expect": ["team-data"]}
+{"id": "data-2", "split": "dev", "prompt": "số tồn kho trên dashboard không khớp với báo cáo kế toán", "expect": ["team-data"]}
+{"id": "data-3", "split": "holdout", "prompt": "write a SQL view computing overdue receivables per customer", "expect": ["team-data"]}
+{"id": "audit-1", "split": "dev", "prompt": "review who currently has admin rights on our servers", "expect": ["team-audit"]}
+{"id": "audit-2", "split": "dev", "prompt": "check whether the Odoo backups can actually be restored", "expect": ["team-audit"]}
+{"id": "audit-3", "split": "holdout", "prompt": "đánh giá bảo mật server Odoo trước khi mở ra internet", "expect": ["team-audit"]}
+{"id": "doc-1", "split": "dev", "prompt": "draft a proposal for the board on rolling out AI in the accounting department", "expect": ["team-doc"]}
+{"id": "doc-2", "split": "dev", "prompt": "write an SOP showing warehouse staff how to receive goods in Odoo", "expect": ["team-doc"]}
+{"id": "doc-3", "split": "holdout", "prompt": "prepare a handover document of the Odoo system for a new hire", "expect": ["team-doc"]}
+{"id": "help-1", "split": "dev", "prompt": "chị bên kế toán không in được", "expect": ["helpdesk"]}
+{"id": "help-2", "split": "dev", "prompt": "a colleague's computer is running really slowly", "expect": ["helpdesk"]}
+{"id": "help-3", "split": "holdout", "prompt": "a new employee forgot their email password", "expect": ["helpdesk"]}
+{"id": "core-1", "split": "dev", "prompt": "have 3 AIs do the same task, then blind-score them to see which one is better", "expect": ["team-core"]}
+{"id": "core-2", "split": "dev", "prompt": "ask another AI to do a security review of the login code in the portal module", "expect": ["team-core", "team-code"]}
+{"id": "core-3", "split": "holdout", "prompt": "ask another AI to review the module architecture before coding", "expect": ["team-core"]}
+{"id": "none-1", "split": "dev", "prompt": "what is the difference between HNSW and IVF", "expect": []}
+{"id": "none-2", "split": "dev", "prompt": "git rebase với merge khác gì", "expect": []}
+{"id": "none-3", "split": "dev", "prompt": "what is 15% of 2,400,000", "expect": []}
+{"id": "none-4", "split": "dev", "prompt": "what's the command to check disk usage on linux", "expect": []}
+{"id": "none-5", "split": "holdout", "prompt": "write a regex to validate Vietnamese phone numbers", "expect": []}
+{"id": "none-6", "split": "holdout", "prompt": "translate to Vietnamese: we will deliver within 3 days", "expect": []}

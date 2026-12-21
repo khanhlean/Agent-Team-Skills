@@ -1,0 +1,29 @@
+{
+  "name": "code",
+  "description": "Tested code changes, TDD: (diagnose) -> spec -> critique -> tests -> code -> review -> (security). Framework-agnostic: framework knowledge lives in stacks/, environment details in the team-code skill.",
+  "levels": {
+    "S": "Small fix with a known cause: 1 module, ~30 changed lines or fewer, no new field/model, no migration, no data fix, nothing touching permissions, multi-company or money.",
+    "M": "Ordinary feature or business-logic bug, or tests only.",
+    "L": "Data, permissions, multi-company, money, integrations, or several modules."
+  },
+  "effort": {"S": "low", "M": "medium", "L": "high"},
+  "steps": [
+    {"id": "diagnose", "role": "debugger", "output": "diagnosis.md",
+     "when": {"ask_user": "The bug's cause is unclear: let the debugger find the root cause and write a reproducing test before the spec?"}},
+    {"id": "spec", "lead": "Write a draft spec into spec.md (M: short; L: complete, with numbered acceptance criteria).", "levels": ["M", "L"]},
+    {"id": "spec_critique", "role": "spec_critic", "output": "spec_critique.md", "levels": ["L"]},
+    {"id": "architecture", "role": "architect_reviewer", "output": "architecture_review.md", "levels": ["L"]},
+    {"id": "grill", "lead": "Interview the user with the grilling skill: the critic's/architect's questions plus the lead's open points, one question at a time, each with a recommended answer. Save the approved spec to spec.md.", "levels": ["M", "L"], "gate": "user"},
+    {"id": "tests", "role": "test_writer", "output": "tests_report.md", "levels": ["M", "L"]},
+    {"id": "red", "lead": "Run the tests in the worktree and confirm the new tests FAIL for the right reason (missing behaviour, not an import/syntax error).", "levels": ["M", "L"]},
+    {"id": "code", "role": "coder", "output": "code_report.md"},
+    {"id": "green", "lead": "Run the full test command in the worktree. If red, go back to the code step (up to the policy limit)."},
+    {"id": "review", "role": "code_reviewer", "output": "review.md"},
+    {"id": "security", "role": "security_reviewer", "output": "security_review.md",
+     "when": {
+       "paths": ["*security/*", "*auth*", "*permission*", "*controllers/*", "*.env*", "*docker-compose*", "*Dockerfile*"],
+       "diff_regex": ["^\\+.*csrf\\w*\\s*[=:]\\s*(False|false)", "^\\+.*\\.execute\\(", "^\\+.*\\beval\\(", "^\\+.*(password|secret|token|api_key)\\s*[=:]"]
+     }},
+    {"id": "bring_back", "lead": "Bring the change back to the main checkout, re-run the tests, clean up the worktree, report with 'kit.py report' (see the team-code skill)."}
+  ]
+}

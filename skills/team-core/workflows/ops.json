@@ -1,0 +1,24 @@
+{
+  "name": "ops",
+  "description": "Infrastructure/operations change on a running system (change) or an incident handled end to end (incident): evidence -> (diagnose) -> (mitigate) -> runbook with rollback -> review -> user approves -> execute -> verify -> record. Only the lead touches systems; workers only read evidence and review. Linux/Windows knowledge lives in stacks/.",
+  "levels": {
+    "S": "Read/diagnose only, or change an unused test/lab environment. No restart of real services, no data changes.",
+    "M": "Change staging, or an internal service with few users that restarts in minutes, with a clear backup and rollback.",
+    "L": "Production, data, backups, network/VPN/firewall, permissions, certificates, or risk of downtime for many users/sites."
+  },
+  "effort": {"S": "low", "M": "medium", "L": "high"},
+  "steps": [
+    {"id": "evidence", "lead": "Collect read-only evidence before any action (commands under the stack's '## incident_responder'): status, logs, config, recent changes. Incident: write a timeline (first symptom, change just before, what is still broken). Save to evidence.md, keeping Observed (command + output) separate from inference."},
+    {"id": "diagnose", "role": "incident_responder", "output": "diagnosis.md",
+     "when": {"ask_user": "This is a live incident and the root cause is still unclear after a first look (or impact is high and a restart/rollback is about to be proposed): let incident_responder read it independently first?"}},
+    {"id": "mitigate", "lead": "Only when an incident is affecting users: propose the smallest mitigation that can be rolled back (restart a service, failover, disable a job, temporarily restore access), state risk and downtime, wait for user approval, then act and check with healthchecks/logs. Restore service first, fix the root cause later. Not an incident: log skip.", "gate": "user"},
+    {"id": "plan", "lead": "Write runbook.md: goal, scope and who is affected, expected downtime and window, backup/export before the change, each command in order, rollback for each step, verification signals (healthcheck, logs, metrics; not 'it ran'). Incident: root-cause fix + prevention steps.", "levels": ["M", "L"]},
+    {"id": "plan_review", "role": "change_reviewer", "output": "plan_review.md", "levels": ["L"]},
+    {"id": "security", "role": "security_reviewer", "output": "security_review.md", "levels": ["M", "L"],
+     "when": {"ask_user": "The change touches firewall/externally exposed ports, users/groups/permissions, secrets/credentials, certificates, VPN, or exposes a service to the Internet: let security_reviewer check the runbook?"}},
+    {"id": "approve", "lead": "Present to the user: goal, runbook, review conclusions and unresolved points, remaining risk, time window. Production/downtime follows the user's authorization rules. Continue only after explicit approval.", "levels": ["M", "L"], "gate": "user"},
+    {"id": "execute", "lead": "Follow the runbook exactly (S: act directly, still read-only first). Log every command run and its output in execution.md. On any deviation from the runbook or error, stop and tell the user; never improvise on production."},
+    {"id": "verify", "lead": "Check with the real signals listed in the runbook. Not met: roll back per the runbook, confirm the previous state, tell the user."},
+    {"id": "record", "lead": "Record: update handoff/infrastructure notes (state, new configuration), a lessons-learned entry if any, a blameless post-mortem for an incident (timeline, root cause, how it was detected, prevention). A manual task done for the third time or more: add an automation item to the backlog (toil -> script). Report with 'kit.py report'."}
+  ]
+}

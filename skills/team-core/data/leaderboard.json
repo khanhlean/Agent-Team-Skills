@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "generated": null,
+  "rules": {
+    "weight_outcome": 0.6,
+    "min_samples": 10,
+    "min_machines": 2,
+    "half_life_days": 60
+  },
+  "entries": []
+}

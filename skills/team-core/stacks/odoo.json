@@ -1,0 +1,11 @@
+{
+  "name": "odoo",
+  "_note": "detect: globs in workdir; a match selects this stack. when.<role>: extra conditions, merged only into steps that already have diff-based conditions. Prompt notes live in odoo.md.",
+  "detect": ["__manifest__.py", "*/__manifest__.py", "*/*/__manifest__.py"],
+  "when": {
+    "security_reviewer": {
+      "paths": ["*ir.model.access.csv", "*ir_rule*", "*/security/*.xml"],
+      "diff_regex": ["^\\+.*\\.sudo\\(", "^\\+.*SUPERUSER_ID", "^\\+.*with_user\\(", "^\\+.*auth=['\"](public|none)", "^\\+.*\\bgroups=", "^\\+.*t-raw", "^\\+.*Markup\\("]
+    }
+  }
+}

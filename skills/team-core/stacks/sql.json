@@ -1,0 +1,10 @@
+{
+  "name": "sql",
+  "_note": "SQL and reporting (SQL Server, PostgreSQL...). detect: .sql files in the repo. Only diff_regex for security (dangerous statements in SQL scripts).",
+  "detect": ["*.sql", "*/*.sql", "*/*/*.sql"],
+  "when": {
+    "security_reviewer": {
+      "diff_regex": ["^\\+.*\\b(GRANT|REVOKE)\\b", "^\\+.*\\bxp_cmdshell\\b", "^\\+.*\\bEXEC(UTE)?\\s*\\(\\s*@", "^\\+.*\\bsp_executesql\\b", "^\\+.*\\b(DROP|TRUNCATE)\\s+(TABLE|DATABASE)\\b"]
+    }
+  }
+}

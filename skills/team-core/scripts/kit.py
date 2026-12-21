@@ -1,0 +1,1210 @@
+#!/usr/bin/env python3
+"""kit.py - the team-core engine: validates config, picks vendors, calls a CLI per role, logs, reports.
+
+  python kit.py validate
+  python kit.py plan code --level M [--lead claude] [--workdir W | --stack odoo[,linux]|none]
+  python kit.py run code review --level M --workdir W --task-dir T --context C --lead claude
+                [--base REF] [--vendor X --reason "..."] [--stack X[,Y]|none] [--approved] [--dry-run]
+  (stack: auto-detected via stacks/<x>.json 'detect' in the workdir; notes in stacks/<x>.md are appended to the prompt)
+  python kit.py run --role security_reviewer --effort high --workdir W --task-dir T --context C --lead claude
+  python kit.py log --task-dir T --workflow code --step code --vendor claude --lead claude
+                [--status ok|skip] --reason "..."
+  python kit.py report --task-dir T
+  python kit.py score --workflow code --step review --role code_reviewer --stack odoo --level M
+                --subject-vendor codex --subject-model gpt-x --judge-vendor agy --judge-model gemini-x
+                --task-file spec.md --outcome pass|fail|error --scores correctness=4,completeness=3,format=5
+                [--seconds 180 --cost-usd 0.4] [--not-blind]
+  python kit.py blind --task-dir T --workflow code --step code --role coder --stack odoo --level M --task-file spec.md
+                --candidate codex:gpt-x=out1.md:pass --candidate agy:gem-x=out2.md:fail [--judges claude,agy] [--effort medium]
+  python kit.py aggregate [--check]   (CI: builds data/leaderboard.json from data/scores/*.jsonl)
+
+Environment:
+  TEAM_CORE_DATA     scores/leaderboard directory (default: <kit>/data)
+  TEAM_CORE_MACHINE  machine id seed for score rows (fallback: AI_SETUP_MACHINE, then hostname+MAC)
+  TEAM_CORE_STATE    per-task log/state root (default: ~/.team-core/state; legacy AI_SETUP_STATE also read)
+
+Exit: 0 ok | 1 step failed after the allowed attempts | 2 config/argument error | 10 skipped (condition not met) | 11 needs user approval.
+Standard library only (Python 3.8+).
+"""
+import argparse
+import datetime
+import fnmatch
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import socket
+import time
+import uuid
+from pathlib import Path
+
+KIT = Path(__file__).resolve().parent.parent
+ACCESS = ("read-only", "write-tests", "write-code")
+EFFORTS = ("low", "medium", "high")
+WHEN_KEYS = {"paths", "diff_regex", "ask_user"}
+EXIT_FAIL, EXIT_USAGE, EXIT_SKIP, EXIT_ASK = 1, 2, 10, 11
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+
+class KitError(Exception):
+    pass
+
+
+# ---------- load ----------
+
+def parse_frontmatter(text):
+    """Minimal frontmatter (no PyYAML needed): one 'key: value' per line; [a, b] is a list; true/false is a bool."""
+    text = text.replace("\r\n", "\n")
+    if not text.startswith("---\n"):
+        raise KitError("missing frontmatter")
+    end = text.find("\n---", 3)
+    if end < 0:
+        raise KitError("frontmatter not closed")
+    meta = {}
+    for line in text[4:end].splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        key, sep, val = line.partition(":")
+        if not sep:
+            raise KitError("invalid frontmatter line: %r" % line)
+        val = val.strip()
+        if val.startswith("[") and val.endswith("]"):
+            val = [v.strip() for v in val[1:-1].split(",") if v.strip()]
+        elif val in ("true", "false"):
+            val = val == "true"
+        else:
+            val = val.strip("'\"")
+        meta[key.strip()] = val
+    body = text[end + 4:].split("\n", 1)[1] if "\n" in text[end + 4:] else ""
+    return meta, body
+
+
+def read_json(p):
+    return json.loads(Path(p).read_text(encoding="utf-8"))
+
+
+def parse_sections(text):
+    """'## name' -> content, name lowercased."""
+    out, cur = {}, None
+    for line in text.replace("\r\n", "\n").splitlines(True):
+        if line.startswith("## "):
+            cur = line[3:].strip().lower()
+            out[cur] = ""
+        elif cur is not None:
+            out[cur] += line
+    return {k: v.strip() for k, v in out.items()}
+
+
+def load(kit=KIT):
+    kit = Path(kit)
+    roles = {}
+    for p in sorted((kit / "roles").glob("*.md")):
+        try:
+            meta, body = parse_frontmatter(p.read_text(encoding="utf-8"))
+        except KitError as e:
+            raise KitError("%s: %s" % (p.name, e))
+        roles[p.stem] = dict(meta, body=body)
+    vendors = {k: v for k, v in read_json(kit / "vendors.json").items() if not k.startswith("_")}
+    workflows = {p.stem: read_json(p) for p in sorted((kit / "workflows").glob("*.json"))}
+    stacks = {}
+    for p in sorted((kit / "stacks").glob("*.json")) if (kit / "stacks").is_dir() else []:
+        md = p.with_suffix(".md")
+        stacks[p.stem] = dict(read_json(p), notes=parse_sections(md.read_text(encoding="utf-8")) if md.is_file() else None)
+    return {"roles": roles, "vendors": vendors, "policy": read_json(kit / "policy.json"), "workflows": workflows,
+            "stacks": stacks, "kit": kit}
+
+
+def as_list(v):
+    if v in (None, "", False):
+        return []
+    return v if isinstance(v, list) else [v]
+
+
+# ---------- validate ----------
+
+def validate(cfg):
+    errs = []
+    roles, vendors = cfg["roles"], cfg["vendors"]
+    for name, r in roles.items():
+        w = "role %s: " % name
+        if r.get("name") != name:
+            errs.append(w + "name must match the file name")
+        if not r.get("description"):
+            errs.append(w + "missing description")
+        if r.get("access") not in ACCESS:
+            errs.append(w + "access must be one of %s" % (ACCESS,))
+        vs = r.get("vendors") if isinstance(r.get("vendors"), list) else []
+        if not vs:
+            errs.append(w + "vendors must be a non-empty list")
+        errs += [w + "unknown vendor: %s" % v for v in vs if v not in vendors]
+        if r.get("prefer") not in vs:
+            errs.append(w + "prefer must be one of vendors")
+        for d in as_list(r.get("must_differ_from")):
+            if d != "lead" and d not in roles:
+                errs.append(w + "must_differ_from points to unknown role: %s" % d)
+        if as_list(r.get("must_differ_from")) and len(vs) < 2:
+            errs.append(w + "must_differ_from requires >= 2 vendors")
+        if not r["body"].strip():
+            errs.append(w + "empty body")
+    for name, v in vendors.items():
+        w = "vendor %s: " % name
+        cmd = v.get("cmd") or []
+        if not as_list(v.get("bin")):
+            errs.append(w + "missing bin")
+        if not any("{prompt}" in c for c in cmd):
+            errs.append(w + "cmd missing {prompt}")
+        if "{access}" not in cmd:
+            errs.append(w + "cmd missing the {access} element")
+        acc = v.get("access") or {}
+        if "*" not in acc:
+            errs += [w + "access missing %s" % a for a in ACCESS if a not in acc]
+        eff = v.get("effort") or {}
+        errs += [w + "effort missing %s" % e for e in EFFORTS if e not in eff]
+    pol = cfg["policy"]
+    for k in ("max_failures_per_step", "timeout_minutes"):
+        if not isinstance(pol.get(k), int) or pol[k] < 1:
+            errs.append("policy: %s must be an integer >= 1" % k)
+    for wname, wf in cfg["workflows"].items():
+        w = "workflow %s: " % wname
+        if wf.get("name") != wname:
+            errs.append(w + "name must match the file name")
+        levels = wf.get("levels") or {}
+        if not levels:
+            errs.append(w + "missing levels")
+        errs += [w + "effort missing level %s" % lv for lv in levels if (wf.get("effort") or {}).get(lv) not in EFFORTS]
+        ids = set()
+        for s in wf.get("steps") or []:
+            sid = s.get("id")
+            ws = w + "step %s: " % sid
+            if not sid or sid in ids:
+                errs.append(ws + "empty or duplicate id")
+            ids.add(sid)
+            if ("role" in s) == ("lead" in s):
+                errs.append(ws + "must have exactly one of 'role' or 'lead'")
+            if "role" in s:
+                if s["role"] not in roles:
+                    errs.append(ws + "unknown role: %s" % s["role"])
+                if not s.get("output"):
+                    errs.append(ws + "role step must have output")
+            errs += [ws + "unknown level: %s" % lv for lv in s.get("levels") or [] if lv not in levels]
+            when = s.get("when") or {}
+            errs += [ws + "when has unknown key: %s" % k for k in set(when) - WHEN_KEYS]
+            for rx in when.get("diff_regex") or []:
+                try:
+                    re.compile(rx)
+                except re.error as e:
+                    errs.append(ws + "invalid diff_regex %r: %s" % (rx, e))
+        if not ids:
+            errs.append(w + "no steps")
+    for sname, s in cfg.get("stacks", {}).items():
+        w = "stack %s: " % sname
+        if s.get("name") != sname:
+            errs.append(w + "name must match the file name")
+        if not as_list(s.get("detect")):
+            errs.append(w + "missing detect (glob for a marker file in the workdir)")
+        if s["notes"] is None:
+            errs.append(w + "missing %s.md" % sname)
+        else:
+            errs += [w + "section '## %s' is not all, lead or a role name" % h for h in s["notes"]
+                     if h not in ("all", "lead") and h not in roles]
+        for rname, cond in (s.get("when") or {}).items():
+            if rname not in roles:
+                errs.append(w + "when points to unknown role: %s" % rname)
+            errs += [w + "when.%s has unknown key: %s" % (rname, k) for k in set(cond) - {"paths", "diff_regex"}]
+            for rx in cond.get("diff_regex") or []:
+                try:
+                    re.compile(rx)
+                except re.error as e:
+                    errs.append(w + "invalid diff_regex %r: %s" % (rx, e))
+    return errs
+
+
+# ---------- stack ----------
+
+def pick_stack(cfg, workdir, name):
+    """--stack none: off; --stack X[,Y]: explicit; omitted: every stack whose detect glob matches in workdir. Returns a list."""
+    if name == "none":
+        return []
+    if name:
+        names = [n.strip() for n in name.split(",") if n.strip()]
+        for n in names:
+            if n not in cfg["stacks"]:
+                raise KitError("no stack %s (available: %s)" % (n, ", ".join(cfg["stacks"]) or "-"))
+        return names
+    if not workdir:
+        return []
+    return [n for n, s in sorted(cfg["stacks"].items())
+            if any(detect_hit(workdir, pat) for pat in as_list(s.get("detect")))]
+
+
+DETECT_SKIP = {"venv", "node_modules", "site-packages", "__pycache__"}
+
+
+def detect_hit(workdir, pat):
+    """Glob in workdir, ignoring venv/node_modules and hidden dirs unless the pattern names them (.github). E.g. venv/bin/Activate.ps1 does not make a Windows repo."""
+    for hit in glob.glob(os.path.join(str(workdir), pat)):
+        parts = Path(os.path.relpath(hit, str(workdir))).parts[:-1]
+        if not any((x in DETECT_SKIP or x.startswith(".")) and x not in Path(pat).parts for x in parts):
+            return True
+    return False
+
+
+def apply_stack(cfg, stacks, step):
+    """Merge stack conditions into the step (only if it already has diff conditions) and return notes for the prompt."""
+    if "role" not in step:
+        return step, ""
+    notes = ""
+    for stack in stacks:
+        s = cfg["stacks"][stack]
+        when = step.get("when") or {}
+        extra = (s.get("when") or {}).get(step["role"])
+        if extra and (when.get("paths") or when.get("diff_regex")):
+            when = dict(when, paths=(when.get("paths") or []) + (extra.get("paths") or []),
+                        diff_regex=(when.get("diff_regex") or []) + (extra.get("diff_regex") or []))
+            step = dict(step, when=when)
+        parts = [s["notes"].get(k) for k in ("all", step["role"]) if s["notes"].get(k)]
+        if parts:
+            notes += "\n\n## Stack notes: %s\n\n%s" % (stack, "\n\n".join(parts))
+    return step, notes
+
+
+# ---------- vendor ----------
+
+def resolve_bin(vendor):
+    for cand in as_list(vendor.get("bin")):
+        p = os.path.expanduser(cand)
+        if any(ch in p for ch in "*?["):
+            hits = sorted(glob.glob(p))
+            if hits:
+                return hits[-1]
+        elif os.sep in p or "/" in p:
+            if os.path.isfile(p):
+                return p
+        else:
+            hit = shutil.which(p)
+            if hit:
+                return hit
+    return None
+
+
+def blocked_vendors(role, entries, lead):
+    """vendor -> reason it is blocked, from must_differ_from and the log of steps that ran ok."""
+    out = {}
+    for d in as_list(role.get("must_differ_from")):
+        if d == "lead":
+            if not lead:
+                raise KitError("role %s has must_differ_from: lead, --lead is required" % role["name"])
+            out[lead] = "lead"
+        else:
+            for e in entries:
+                if e.get("role") == d and e.get("status") == "ok":
+                    out[e["vendor"]] = d
+    return out
+
+
+def candidates(cfg, role_name, entries, lead, override=None, check_bin=True, same_ok=False):
+    """Vendor order. same_ok: if the machine lacks another vendor (no bin or the call fails), fall back to a vendor
+    blocked by must_differ_from, run with a clean context (fresh CLI), ranked after every other vendor. Not applied to --vendor."""
+    role = cfg["roles"][role_name]
+    blocked = blocked_vendors(role, entries, lead)
+    if override:
+        if override not in role["vendors"]:
+            raise KitError("vendor %s is not in the vendors of role %s" % (override, role_name))
+        if override in blocked:
+            raise KitError("vendor %s violates must_differ_from (%s)" % (override, blocked[override]))
+        order = [override]
+    else:
+        order = [role["prefer"]] + [v for v in role["vendors"] if v != role["prefer"]]
+    usable = [v for v in order if not check_bin or resolve_bin(cfg["vendors"][v])]
+    out = [v for v in usable if v not in blocked]
+    if same_ok and not override:
+        out += [v for v in usable if v in blocked]
+    if not out:
+        raise KitError("no valid vendor left for role %s (blocked: %s; tried: %s)" % (role_name, blocked, order))
+    return out
+
+
+def build_cmd(vendor, binpath, access, effort, workdir, prompt):
+    values = dict(vendor["effort"][effort], bin=binpath, workdir=str(workdir), prompt=prompt)
+    acc = vendor["access"].get(access, vendor["access"].get("*"))
+    cmd = []
+    for part in vendor["cmd"]:
+        if part == "{access}":
+            cmd += acc
+        else:
+            cmd.append(part.format(**values))
+    return cmd
+
+
+# ---------- condition ----------
+
+def git(workdir, *args):
+    r = subprocess.run(["git", "-C", str(workdir)] + list(args), capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        raise KitError("git %s: %s" % (" ".join(args), r.stderr.strip()))
+    return r.stdout
+
+
+def condition(step, workdir, base, approved):
+    """'run' | 'skip' | 'ask'. New untracked files count too (their content is treated as added '+' lines)."""
+    when = step.get("when") or {}
+    if "ask_user" in when and not approved:
+        return "ask"
+    pats, rxs = when.get("paths") or [], when.get("diff_regex") or []
+    if not pats and not rxs:
+        return "run"
+    if not base:
+        raise KitError("step %s has diff conditions, --base is required" % step["id"])
+    untracked = [n for n in git(workdir, "ls-files", "--others", "--exclude-standard").splitlines() if n]
+    names = [n for n in git(workdir, "diff", "--name-only", base).splitlines() if n] + untracked
+    if any(fnmatch.fnmatch(n, p) for n in names for p in pats):
+        return "run"
+    if rxs:
+        text = git(workdir, "diff", base)
+        for n in untracked:
+            try:
+                text += "".join("+" + ln + "\n" for ln in (Path(workdir) / n).read_text(encoding="utf-8").splitlines())
+            except (OSError, UnicodeDecodeError):
+                pass
+        if any(re.search(rx, text, re.M) for rx in rxs):
+            return "run"
+    return "skip"
+
+
+# ---------- log ----------
+
+def state_dir(task_dir):
+    """Log + CLI stdout live OUTSIDE the task dir: roles read/write the task dir, and the log names vendors, which
+    would reveal authorship to judges. Keyed by a hash of the task path (root: TEAM_CORE_STATE, default ~/.team-core/state)."""
+    root = Path(os.environ.get("TEAM_CORE_STATE") or os.environ.get("AI_SETUP_STATE") or Path.home() / ".team-core" / "state")
+    key = hashlib.sha256(str(Path(task_dir).resolve()).encode()).hexdigest()[:16]
+    d = root / key
+    d.mkdir(parents=True, exist_ok=True)
+    marker = d / "task_dir.txt"
+    if not marker.is_file():
+        marker.write_text(str(Path(task_dir).resolve()) + "\n", encoding="utf-8")
+    old = Path(task_dir) / "kit_log.jsonl"  # legacy task: move the log out
+    if old.is_file() and not (d / "kit_log.jsonl").is_file():
+        shutil.move(str(old), str(d / "kit_log.jsonl"))
+    return d
+
+
+def log_path(task_dir):
+    return state_dir(task_dir) / "kit_log.jsonl"
+
+
+def read_log(task_dir):
+    p = log_path(task_dir)
+    if not p.is_file():
+        return []
+    return [json.loads(ln) for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()]
+
+
+def append_log(task_dir, **entry):
+    entry["ts"] = datetime.datetime.now().isoformat(timespec="seconds")
+    with open(log_path(task_dir), "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def read_cost(vendor, path):
+    field = vendor.get("cost_json_field")
+    if not field:
+        return None
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8")).get(field)
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+# ---------- scoring (shared across machines via git) ----------
+
+def data_dir(cfg):
+    """Scores/leaderboard directory: TEAM_CORE_DATA if set, else <kit>/data."""
+    env = os.environ.get("TEAM_CORE_DATA")
+    return Path(os.path.expanduser(env)) if env else Path(cfg["kit"]) / "data"
+
+
+def scoring_rules(cfg):
+    r = cfg["policy"].get("scoring") or {}
+    return dict(dict(criteria=["correctness", "completeness", "format"], weight_outcome=0.6, min_samples=10,
+                     min_machines=2, half_life_days=60, blind_terms=[]), **r)
+
+
+def machine_id():
+    raw = os.environ.get("TEAM_CORE_MACHINE") or os.environ.get("AI_SETUP_MACHINE") or "%s-%s" % (socket.gethostname(), uuid.getnode())
+    return hashlib.sha256(raw.encode()).hexdigest()[:6]
+
+
+def blind_hits(cfg, text):
+    """Vendor/model names in context sent to an independent role (they reveal authorship -> bias)."""
+    terms = list(cfg["vendors"]) + scoring_rules(cfg)["blind_terms"]
+    low = text.lower()
+    return sorted({t for t in terms if re.search(r"(?<![a-z0-9])%s" % re.escape(t.lower()), low)})
+
+
+def row_value(row, rules):
+    """0..1; None if outcome=error (infrastructure failure, says nothing about quality)."""
+    if row["outcome"] == "error":
+        return None
+    judge = sum(row["scores"].values()) / len(row["scores"])
+    w = rules["weight_outcome"]
+    return w * (1.0 if row["outcome"] == "pass" else 0.0) + (1 - w) * (judge - 1) / 4
+
+
+def read_scores(cfg):
+    rows = []
+    for p in sorted((data_dir(cfg) / "scores").glob("*.jsonl")):
+        for n, ln in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+            if ln.strip():
+                try:
+                    rows.append(json.loads(ln))
+                except ValueError:
+                    raise KitError("%s line %d is not JSON" % (p.name, n))
+    return rows
+
+
+def aggregate(cfg, rows):
+    """Pure function: same rows -> same table (reference time = newest row, not the machine clock)."""
+    rules = scoring_rules(cfg)
+    rows = [r for r in rows if r["subject"]["vendor"] != r["judge"]["vendor"]]  # self-judging: dropped
+    if not rows:
+        return {"v": 1, "generated": None, "rules": {k: rules[k] for k in ("weight_outcome", "min_samples",
+                "min_machines", "half_life_days")}, "entries": []}
+    now = max(datetime.datetime.fromisoformat(r["ts"]) for r in rows)
+    latest = {}  # (role, stack, vendor) -> newest model
+    for r in sorted(rows, key=lambda r: r["ts"]):
+        latest[(r["role"], r["stack"], r["subject"]["vendor"])] = r["subject"]["model"]
+    groups = {}
+    for r in rows:
+        key = (r["role"], r["stack"] or "-", r["subject"]["vendor"], r["subject"]["model"])
+        groups.setdefault(key, []).append(r)
+    entries = {}
+    for (role, stack, vendor, model), rs in sorted(groups.items()):
+        wsum = vsum = 0.0
+        passes = counted = 0
+        for r in rs:
+            v = row_value(r, rules)
+            if v is None:
+                continue
+            age = (now - datetime.datetime.fromisoformat(r["ts"])).total_seconds() / 86400
+            w = 0.5 ** (age / rules["half_life_days"])
+            wsum += w
+            vsum += w * v
+            counted += 1
+            passes += r["outcome"] == "pass"
+        machines = len({r["machine"] for r in rs})
+        if latest[(role, None if stack == "-" else stack, vendor)] != model:
+            status = "stale"
+        elif counted >= rules["min_samples"] and machines >= rules["min_machines"]:
+            status = "confirmed"
+        else:
+            status = "provisional"
+        times = [r["seconds"] for r in rs if r.get("seconds") is not None]
+        costs = [r["cost_usd"] for r in rs if r.get("cost_usd") is not None]
+        entries.setdefault((role, stack), []).append(dict(
+            vendor=vendor, model=model, score=round(5 * vsum / wsum, 2) if wsum else None,
+            pass_rate=round(passes / counted, 2) if counted else None, n=counted, errors=len(rs) - counted,
+            machines=machines, blind_rate=round(sum(1 for r in rs if r.get("blind")) / len(rs), 2),
+            avg_seconds=round(sum(times) / len(times)) if times else None,
+            avg_cost_usd=round(sum(costs) / len(costs), 3) if costs else None, status=status))
+    out = []
+    for (role, stack), ranking in sorted(entries.items()):
+        ranking.sort(key=lambda e: (e["status"] != "confirmed", e["status"] == "stale", -(e["score"] or 0)))
+        top = ranking[0]
+        out.append(dict(role=role, stack=stack, ranking=ranking,
+                        recommend=top["vendor"] if top["status"] == "confirmed" else None))
+    return {"v": 1, "generated": now.isoformat(timespec="seconds"),
+            "rules": {k: rules[k] for k in ("weight_outcome", "min_samples", "min_machines", "half_life_days")},
+            "entries": out}
+
+
+def leaderboard_hint(cfg, role, stacks):
+    p = data_dir(cfg) / "leaderboard.json"
+    if not p.is_file():
+        return None
+    for e in read_json(p)["entries"]:
+        if e["role"] == role and e["stack"] in (stacks or ["-"]) and e["recommend"]:
+            return "%s (stack %s, score %s, n=%s)" % (e["recommend"], e["stack"], e["ranking"][0]["score"],
+                                                    e["ranking"][0]["n"])
+    return None
+
+
+def cmd_score(a, cfg):
+    rules = scoring_rules(cfg)
+    if a.role not in cfg["roles"]:
+        raise KitError("no role %s" % a.role)
+    for v in (a.subject_vendor, a.judge_vendor):
+        if v not in cfg["vendors"]:
+            raise KitError("vendor %s is not in vendors.json" % v)
+    if a.subject_vendor == a.judge_vendor:
+        raise KitError("judge is the same vendor as subject (%s): self-judging, not recorded" % a.judge_vendor)
+    scores = {}
+    for part in a.scores.split(","):
+        k, sep, v = part.partition("=")
+        if not sep or not v.strip().isdigit() or not 1 <= int(v) <= 5:
+            raise KitError("--scores must be name=1..5, invalid at %r" % part)
+        scores[k.strip()] = int(v)
+    if sorted(scores) != sorted(rules["criteria"]):
+        raise KitError("--scores must contain exactly: %s" % ", ".join(rules["criteria"]))
+    row = write_score(cfg, workflow=a.workflow, step=a.step, role=a.role, stack=a.stack, level=a.level,
+                      subject=dict(vendor=a.subject_vendor, model=a.subject_model),
+                      judge=dict(vendor=a.judge_vendor, model=a.judge_model), blind=not a.not_blind,
+                      task_file=a.task_file, scores=scores, outcome=a.outcome, seconds=a.seconds, cost_usd=a.cost_usd)
+    v = row_value(row, rules)
+    print("scored: %s -> data/scores/%s.jsonl (score %s)%s" % (a.role, row["machine"], "-" if v is None else round(5 * v, 2),
+          "" if row["blind"] else "  WARNING: not blind"))
+    return 0
+
+
+def write_score(cfg, task_file, stack, **f):
+    task_hash = hashlib.sha256(Path(task_file).read_bytes()).hexdigest()[:12]
+    m = machine_id()
+    ts = datetime.datetime.now().isoformat(timespec="seconds")
+    row = dict(v=1, id=hashlib.sha256(("%s%s%s%s%s" % (m, task_hash, f["step"], ts, f["subject"]["vendor"] + f["judge"]["vendor"])
+                                       ).encode()).hexdigest()[:16],
+               ts=ts, machine=m, workflow=f["workflow"], step=f["step"], role=f["role"],
+               stack=None if stack in (None, "", "none") else stack, level=f.get("level"),
+               subject=f["subject"], judge=f["judge"], blind=f["blind"], task_hash=task_hash, scores=f["scores"],
+               outcome=f["outcome"], seconds=f.get("seconds"), cost_usd=f.get("cost_usd"))
+    d = data_dir(cfg) / "scores"
+    d.mkdir(parents=True, exist_ok=True)
+    with open(d / ("%s.jsonl" % m), "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return row
+
+
+def vendor_model(vcfg):
+    cmd = vcfg.get("cmd", [])
+    for i, c in enumerate(cmd[:-1]):
+        if c in ("--model", "-m") and "{" not in cmd[i + 1]:
+            return cmd[i + 1]
+    return vcfg.get("model") or "default"
+
+
+def parse_candidate(text):
+    """vendor:model=path:pass|fail|error"""
+    head, sep, rest = text.partition("=")
+    vendor, _, model = head.partition(":")
+    path, _, outcome = rest.rpartition(":")
+    if not sep or not vendor or not model or outcome not in ("pass", "fail", "error") or not path:
+        raise KitError("--candidate must be vendor:model=path:pass|fail|error, got: %r" % text)
+    return dict(vendor=vendor, model=model, path=Path(path).resolve(), outcome=outcome)
+
+
+def cmd_blind(a, cfg):
+    """Anonymous cross-judging: shuffle submissions into A/B/C, each judge scores every submission except its own vendor's, the engine keeps the map."""
+    import random
+    rules = scoring_rules(cfg)
+    if a.role not in cfg["roles"]:
+        raise KitError("no role %s" % a.role)
+    cands = [parse_candidate(c) for c in a.candidate]
+    if len(cands) < 2:
+        raise KitError("at least 2 --candidate required")
+    for c in cands:
+        if c["vendor"] not in cfg["vendors"]:
+            raise KitError("vendor %s is not in vendors.json" % c["vendor"])
+        if not c["path"].is_file():
+            raise KitError("file not found: %s" % c["path"])
+        hits = blind_hits(cfg, c["path"].read_text(encoding="utf-8", errors="replace"))
+        if hits:
+            raise KitError("submission %s reveals a vendor/model name (%s): remove it and rerun" % (c["path"].name, ", ".join(hits)))
+    spec = Path(a.task_file).resolve()
+    jrole = cfg["roles"]["blind_judge"]
+    judges = [v for v in jrole["vendors"] if v in cfg["vendors"] and resolve_bin(cfg["vendors"][v])]
+    if a.judges:
+        judges = [v for v in judges if v in a.judges.split(",")]
+    task = Path(a.task_dir).resolve()
+    bdir = task / "blind"
+    if bdir.exists():
+        raise KitError("%s already exists: use a new task dir for each blind run" % bdir)
+    bdir.mkdir(parents=True)
+    random.SystemRandom().shuffle(cands)
+    letters = [chr(ord("A") + i) for i in range(len(cands))]
+    for L, c in zip(letters, cands):
+        shutil.copyfile(str(c["path"]), str(bdir / ("%s%s" % (L, c["path"].suffix or ".md"))))
+        c["file"] = bdir / ("%s%s" % (L, c["path"].suffix or ".md"))
+    state = state_dir(task)
+    (state / "blind_map.json").write_text(json.dumps({L: dict(c, path=str(c["path"]), file=str(c["file"]))
+                                                     for L, c in zip(letters, cands)}, indent=2), encoding="utf-8")
+    plan = {}
+    for j in judges:
+        mine = [L for L, c in zip(letters, cands) if c["vendor"] != j]
+        if mine:
+            plan[j] = mine
+    orphan = [L for L in letters if not any(L in v for v in plan.values())]
+    if orphan:
+        raise KitError("submission %s has no judge from a different vendor (usable judges: %s)" % (",".join(orphan), ",".join(judges) or "-"))
+    timeout = cfg["policy"]["timeout_minutes"] * 60
+    effort = a.effort or "medium"
+    got = {}  # letter -> list of (judge, scores)
+    for k, (j, mine) in enumerate(sorted(plan.items()), 1):
+        vcfg = cfg["vendors"][j]
+        out = bdir / ("judge%d.json" % k)  # file name does not reveal the judge vendor
+        body = "%s\n\n## Task\n\nWorking directory: %s\nOutput file: %s\n\nSpec: %s\nCandidates:\n%s\n" % (
+            jrole["body"].rstrip(), task, out, spec, "\n".join("- %s: %s" % (L, bdir / cands[letters.index(L)]["file"].name) for L in mine))
+        pf = bdir / ("judge%d.prompt.md" % k)
+        pf.write_text(body, encoding="utf-8")
+        cmd = build_cmd(vcfg, resolve_bin(vcfg), jrole["access"], effort, task,
+                        "Read your full instructions from %s and follow them exactly." % pf)
+        stdout_p = state / ("blind.judge%d.%s.log" % (k, j))
+        start = time.time()
+        try:
+            with open(stdout_p, "wb") as so, open(str(stdout_p) + ".err", "wb") as se:
+                rc = subprocess.run(cmd, cwd=str(task), stdin=subprocess.DEVNULL, stdout=so, stderr=se,
+                                    timeout=timeout).returncode
+        except (subprocess.TimeoutExpired, OSError) as e:
+            rc = str(e)
+        try:
+            res = read_json(out)
+        except (OSError, ValueError):
+            res = None
+        append_log(task, step="blind", role="blind_judge", vendor=j, status="ok" if res else "fail", exit=rc,
+                   seconds=round(time.time() - start), cost_usd=read_cost(vcfg, stdout_p), judge_slot=k)
+        if not res:
+            print("FAIL: judge%d exit=%s, could not read %s (log %s)" % (k, rc, out.name, stdout_p))
+            continue
+        for L in mine:
+            sc = res.get(L) or {}
+            scores = {c: sc.get(c) for c in rules["criteria"]}
+            if not all(isinstance(v, int) and 1 <= v <= 5 for v in scores.values()):
+                print("FAIL: judge%d scored %s in a bad format, skipped" % (k, L))
+                continue
+            got.setdefault(L, []).append((j, scores))
+    if not got:
+        print("FAIL: no judge returned a valid result")
+        return EXIT_FAIL
+    print("| Submission | Judge | " + " | ".join(rules["criteria"]) + " | Score |")
+    print("|---|---|" + "---|" * (len(rules["criteria"]) + 1))
+    for L, c in zip(letters, cands):
+        for j, scores in got.get(L, []):
+            row = write_score(cfg, task_file=spec, stack=a.stack, workflow=a.workflow, step=a.step, role=a.role,
+                              level=a.level, subject=dict(vendor=c["vendor"], model=c["model"]),
+                              judge=dict(vendor=j, model=vendor_model(cfg["vendors"][j])), blind=True,
+                              scores=scores, outcome=c["outcome"])
+            v = row_value(row, rules)
+            print("| %s | judge%d | %s | %s |" % (L, sorted(plan).index(j) + 1, " | ".join(str(scores[x]) for x in rules["criteria"]),
+                                                "-" if v is None else round(5 * v, 2)))
+    print("\nUnblinded map (after scores were recorded): " + ", ".join("%s=%s/%s" % (L, c["vendor"], c["model"]) for L, c in zip(letters, cands)))
+    print("Written to data/scores/%s.jsonl; commit + push so CI updates the leaderboard." % machine_id())
+    return 0
+
+
+# ---------- panel: several vendors grade each eval item pass/fail; consensus assists the human grader ----------
+
+PANEL_MODES = ("auto", "auto-pass", "human")
+PANEL_FIELDS = ("id", "category", "question", "expected", "answer", "context")  # only these fields reach judges
+
+
+def valid_votes(votes):
+    return {j: x["verdict"] for j, x in votes.items() if isinstance(x, dict) and x.get("verdict") in ("pass", "fail")}
+
+
+def panel_decide(votes, mode, min_agree=1.0, min_judges=2):
+    """votes {judgeK: {verdict, reason}} -> pass | fail | human. auto: consensus pass/fail decides;
+    auto-pass: only pass is auto-accepted; human (default before calibration): always a human, judge votes are advisory."""
+    vs = list(valid_votes(votes).values())
+    if mode not in ("auto", "auto-pass") or len(vs) < min_judges:
+        return "human"
+    share = vs.count("pass") / len(vs)
+    if share >= min_agree:
+        return "pass"
+    if mode == "auto" and 1 - share >= min_agree:
+        return "fail"
+    return "human"
+
+
+def cohen_kappa(a, b):
+    """Agreement between two graders corrected for chance. A single label with full agreement: 1.0."""
+    n = len(a)
+    if not n:
+        return None
+    po = sum(x == y for x, y in zip(a, b)) / n
+    pe = sum((a.count(c) / n) * (b.count(c) / n) for c in set(a) | set(b))
+    if pe >= 1:
+        return 1.0 if po == 1 else 0.0
+    return (po - pe) / (1 - pe)
+
+
+def _agree_block(rows, labels, min_agree):
+    pairs, decided, correct, blind = {}, 0, 0, []
+    for r in rows:
+        lab = labels[r["id"]]
+        valid = valid_votes(r["votes"])
+        for j, verdict in valid.items():
+            pairs.setdefault(j, ([], []))
+            pairs[j][0].append(verdict)
+            pairs[j][1].append(lab)
+        d = panel_decide(r["votes"], "auto", min_agree)
+        if d != "human":
+            decided += 1
+            correct += d == lab
+        if len(valid) >= 2 and len(set(valid.values())) == 1 and next(iter(valid.values())) != lab:
+            blind.append(r["id"])
+    judges = {j: {"n": len(x), "pct": sum(p == q for p, q in zip(x, y)) / len(x), "kappa": cohen_kappa(x, y)}
+              for j, (x, y) in sorted(pairs.items())}
+    return {"n": len(rows), "judges": judges, "panel": {"decided": decided, "correct": correct},
+            "shared_blind_spots": blind}
+
+
+def panel_agreement(votes, labels, min_agree=1.0):
+    """Compare judge votes with human labels: per judge (% and kappa), panel in auto mode (how many items decided, how many right),
+    shared blind spots (all judges agree but contradict the human). Only items labeled pass/fail count."""
+    labeled = [r for r in votes if labels.get(r["id"]) in ("pass", "fail")]
+    cats = {}
+    for r in labeled:
+        cats.setdefault(r["category"], []).append(r)
+    seen = {r["id"] for r in votes}
+    return {"min_agree": min_agree,
+            "overall": _agree_block(labeled, labels, min_agree),
+            "categories": {c: _agree_block(rs, labels, min_agree) for c, rs in sorted(cats.items())},
+            "unlabeled": len(votes) - len(labeled),
+            "missing_votes": sorted(i for i in labels if i not in seen)}
+
+
+def read_jsonl(path):
+    return [json.loads(l) for l in Path(path).read_text(encoding="utf-8").splitlines() if l.strip()]
+
+
+def cmd_panel(a, cfg):
+    """Each judge (a different vendor from the system under test) grades every item pass/fail; decided by category mode; the rest go to the human queue."""
+    import random
+    if not 0.5 < a.min_agree <= 1:
+        raise KitError("--min-agree must be > 0.5 and <= 1")
+    if "eval_judge" not in cfg["roles"]:
+        raise KitError("missing role eval_judge")
+    rows = read_jsonl(a.results)
+    ids = [r.get("id") for r in rows]
+    if not rows or any(not r.get("id") or not r.get("category") or "answer" not in r for r in rows):
+        raise KitError("results must be jsonl, each line with id, category, answer")
+    if len(set(ids)) != len(ids):
+        raise KitError("duplicate id in results")
+    modes = read_json(Path(a.modes)) if a.modes else {}
+    bad = [m for m in modes.values() if m not in PANEL_MODES]
+    if bad:
+        raise KitError("unknown mode: %s (only %s)" % (bad[0], ", ".join(PANEL_MODES)))
+    rubric = Path(a.rubric).resolve()
+    if not rubric.is_file():
+        raise KitError("rubric not found: %s" % rubric)
+    jrole = cfg["roles"]["eval_judge"]
+    judges = [v for v in jrole["vendors"] if v in cfg["vendors"] and resolve_bin(cfg["vendors"][v])]
+    if a.judges:
+        judges = [v for v in judges if v in a.judges.split(",")]
+    judges = [v for v in judges if v != a.system_vendor]  # same vendor as the system: self-praise bias
+    if len(judges) < 2:
+        raise KitError("need at least 2 judges from vendors other than the system under test (usable: %s)" % (",".join(judges) or "-"))
+    task = Path(a.task_dir).resolve()
+    pdir = task / "panel"
+    if pdir.exists():
+        raise KitError("%s already exists: use a new task dir for each panel run" % pdir)
+    pdir.mkdir(parents=True)
+    items = pdir / "items.jsonl"
+    items.write_text("".join(json.dumps({k: r[k] for k in PANEL_FIELDS if k in r}, ensure_ascii=False) + "\n"
+                             for r in rows), encoding="utf-8")
+    random.SystemRandom().shuffle(judges)
+    slots = {j: "judge%d" % k for k, j in enumerate(judges, 1)}
+    state = state_dir(task)
+    (state / "panel_map.json").write_text(json.dumps({s: {"vendor": j, "model": vendor_model(cfg["vendors"][j])}
+                                                      for j, s in slots.items()}, indent=2), encoding="utf-8")
+    timeout = cfg["policy"]["timeout_minutes"] * 60
+    got = {r["id"]: {} for r in rows}
+    for j, slot in slots.items():
+        vcfg = cfg["vendors"][j]
+        out = pdir / ("%s.json" % slot)
+        body = "%s\n\n## Task\n\nWorking directory: %s\nOutput file: %s\n\nRubric: %s\nItems: %s\n" % (
+            jrole["body"].rstrip(), task, out, rubric, items)
+        pf = pdir / ("%s.prompt.md" % slot)
+        pf.write_text(body, encoding="utf-8")
+        cmd = build_cmd(vcfg, resolve_bin(vcfg), jrole["access"], a.effort or "medium", task,
+                        "Read your full instructions from %s and follow them exactly." % pf)
+        stdout_p = state / ("panel.%s.%s.log" % (slot, j))
+        start = time.time()
+        try:
+            with open(stdout_p, "wb") as so, open(str(stdout_p) + ".err", "wb") as se:
+                rc = subprocess.run(cmd, cwd=str(task), stdin=subprocess.DEVNULL, stdout=so, stderr=se,
+                                    timeout=timeout).returncode
+        except (subprocess.TimeoutExpired, OSError) as e:
+            rc = str(e)
+        try:
+            res = read_json(out)
+        except (OSError, ValueError):
+            res = None
+        append_log(task, step="panel", role="eval_judge", vendor=j, status="ok" if isinstance(res, dict) else "fail",
+                   exit=rc, seconds=round(time.time() - start), cost_usd=read_cost(vcfg, stdout_p), judge_slot=slot)
+        if not isinstance(res, dict):
+            print("FAIL: %s exit=%s, could not read %s" % (slot, rc, out.name))
+            continue
+        for i in got:
+            x = res.get(i)
+            if isinstance(x, dict) and x.get("verdict") in ("pass", "fail"):
+                got[i][slot] = {"verdict": x["verdict"], "reason": str(x.get("reason", ""))[:500]}
+    if not any(got.values()):
+        print("FAIL: no judge returned valid votes")
+        return EXIT_FAIL
+    default = modes.get("_default", "human")
+    votes = []
+    for r in rows:
+        mode = modes.get(r["category"], default)
+        votes.append({"id": r["id"], "category": r["category"], "mode": mode, "votes": got[r["id"]],
+                      "decision": panel_decide(got[r["id"]], mode, a.min_agree)})
+    (pdir / "votes.jsonl").write_text("".join(json.dumps(v, ensure_ascii=False) + "\n" for v in votes), encoding="utf-8")
+    by_id = {r["id"]: r for r in rows}
+    queue = [v for v in votes if v["decision"] == "human"]
+    queue.sort(key=lambda v: (len(set(valid_votes(v["votes"]).values())) < 2, v["category"], v["id"]))  # split-vote items first
+    lines = ["# Human grading queue (%d/%d items)\n" % (len(queue), len(votes)),
+             "Items where judges disagree come first. Judge votes are advisory: the final label is the human's.\n"]
+    for v in queue:
+        r = by_id[v["id"]]
+        lines.append("## %s (%s, mode %s)\n" % (v["id"], v["category"], v["mode"]))
+        for k in ("question", "expected", "answer"):
+            if k in r:
+                lines.append("**%s:** %s\n" % (k, r[k]))
+        lines += ["- %s: %s - %s" % (s, x["verdict"], x["reason"]) for s, x in sorted(v["votes"].items())]
+        lines.append("- human: \n")
+    (pdir / "human_queue.md").write_text("\n".join(lines), encoding="utf-8")
+    print("| Category | Items | pass | fail | human |")
+    print("|---|---|---|---|---|")
+    for c in sorted({v["category"] for v in votes}):
+        vs = [v["decision"] for v in votes if v["category"] == c]
+        print("| %s | %d | %d | %d | %d |" % (c, len(vs), vs.count("pass"), vs.count("fail"), vs.count("human")))
+    print("\nHuman must review %d/%d items: %s" % (len(queue), len(votes), pdir / "human_queue.md"))
+    return 0
+
+
+def cmd_agree(a, cfg):
+    """Compute judge/panel agreement vs human labels from panel/votes.jsonl; anonymous judge1..N table for judge_calibrator."""
+    pdir = Path(a.task_dir).resolve() / "panel"
+    if not (pdir / "votes.jsonl").is_file():
+        raise KitError("%s not found: run kit.py panel first" % (pdir / "votes.jsonl"))
+    labels = {}
+    for x in read_jsonl(a.labels):
+        if x.get("label") not in ("pass", "fail") or not x.get("id"):
+            raise KitError("labels: each line needs id and label pass|fail (%s)" % json.dumps(x, ensure_ascii=False)[:80])
+        labels[x["id"]] = x["label"]
+    t = panel_agreement(read_jsonl(pdir / "votes.jsonl"), labels, a.min_agree)
+    t["min_samples"] = a.min_samples
+    (pdir / "agreement.json").write_text(json.dumps(t, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    def pct(x):
+        return "-" if x is None else "%d%%" % round(100 * x)
+
+    def kap(x):
+        return "-" if x is None else "%.2f" % x
+    lines = ["# Judge vs human agreement (panel auto, min_agree %s)\n" % a.min_agree,
+             "| Category | Samples | Judge | % agree | kappa | Panel decided | Panel correct | Shared blind spots |",
+             "|---|---|---|---|---|---|---|---|"]
+    for name, b in [("(all)", t["overall"])] + list(t["categories"].items()):
+        few = " (few samples)" if b["n"] < a.min_samples else ""
+        p = b["panel"]
+        for k, (j, s) in enumerate(sorted(b["judges"].items())):
+            lines.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (
+                name + few if k == 0 else "", b["n"] if k == 0 else "", j, pct(s["pct"]), kap(s["kappa"]),
+                "%d/%d" % (p["decided"], b["n"]) if k == 0 else "",
+                ("%d/%d" % (p["correct"], p["decided"]) if p["decided"] else "-") if k == 0 else "",
+                (", ".join(b["shared_blind_spots"]) or "0") if k == 0 else ""))
+    lines.append("\nUnlabeled items: %d. Labels without votes: %s." % (t["unlabeled"], ", ".join(t["missing_votes"]) or "0"))
+    (pdir / "agreement.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("\n".join(lines))
+    return 0
+
+
+def cmd_aggregate(a, cfg):
+    board = aggregate(cfg, read_scores(cfg))
+    text = json.dumps(board, ensure_ascii=False, indent=2) + "\n"
+    p = data_dir(cfg) / "leaderboard.json"
+    if a.check:
+        if not p.is_file() or p.read_text(encoding="utf-8") != text:
+            print("leaderboard.json is stale, run kit.py aggregate")
+            return EXIT_FAIL
+        print("leaderboard.json up to date")
+        return 0
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+    print("leaderboard: %d role/stack rows" % len(board["entries"]))
+    return 0
+
+
+# ---------- commands ----------
+
+def get_step(cfg, wname, sid):
+    wf = cfg["workflows"].get(wname)
+    if not wf:
+        raise KitError("no workflow %s (available: %s)" % (wname, ", ".join(cfg["workflows"])))
+    for s in wf["steps"]:
+        if s["id"] == sid:
+            return wf, s
+    raise KitError("workflow %s has no step %s" % (wname, sid))
+
+
+def cmd_validate(a, cfg):
+    errs = validate(cfg)
+    for e in errs:
+        print("ERROR " + e)
+    print("%d role, %d vendor, %d workflow, %d stack: %s" % (
+        len(cfg["roles"]), len(cfg["vendors"]), len(cfg["workflows"]), len(cfg["stacks"]), "FAIL" if errs else "OK"))
+    return EXIT_USAGE if errs else 0
+
+
+def cmd_plan(a, cfg):
+    wf = cfg["workflows"].get(a.workflow)
+    if not wf:
+        raise KitError("no workflow %s" % a.workflow)
+    if a.level not in wf["levels"]:
+        raise KitError("level %s is not in the workflow (available: %s)" % (a.level, ", ".join(wf["levels"])))
+    stack = pick_stack(cfg, a.workdir, a.stack)
+    print("# %s, level %s (effort %s): %s" % (a.workflow, a.level, wf["effort"][a.level], wf["levels"][a.level]))
+    print("stack: %s" % (",".join(stack) or "- (none detected; set with --stack if needed)"))
+    for st in stack:
+        if cfg["stacks"][st]["notes"].get("lead"):
+            print("\n## Lead notes (stack %s)\n%s\n" % (st, cfg["stacks"][st]["notes"]["lead"]))
+    n = 0
+    for s in wf["steps"]:
+        if s.get("levels") and a.level not in s["levels"]:
+            continue
+        s = apply_stack(cfg, stack, s)[0]
+        n += 1
+        when = s.get("when") or {}
+        cond = "; ".join("%s=%s" % (k, when[k]) for k in sorted(when))
+        if "lead" in s:
+            print("%d. %s [lead]%s %s" % (n, s["id"], " [gate:%s]" % s["gate"] if s.get("gate") else "", s["lead"]))
+            continue
+        try:
+            vs = candidates(cfg, s["role"], [], a.lead, same_ok=bool(cfg["policy"].get("same_vendor_fallback")))
+            pick = "%s (others: %s)" % (vs[0], ", ".join(vs[1:]) or "-")
+        except KitError as e:
+            pick = "ERROR: %s" % e
+        hint = leaderboard_hint(cfg, s["role"], stack)
+        print("%d. %s [role %s] -> %s, output %s%s%s" % (n, s["id"], s["role"], pick, s["output"],
+                                                       "\n     leaderboard suggests: " + hint if hint else "",
+                                                       "\n     condition: " + cond if cond else ""))
+    print("Note: the actual vendor also depends on must_differ_from against the task log.")
+    return 0
+
+
+def cmd_run(a, cfg):
+    if a.role:  # call a single role, outside any workflow
+        if a.workflow or a.step:
+            raise KitError("--role cannot be combined with workflow/step")
+        if a.role not in cfg["roles"] or a.effort not in EFFORTS:
+            raise KitError("--role must be an existing role and needs --effort %s" % "|".join(EFFORTS))
+        a.level = a.level or "-"
+        wf = {"levels": {a.level: ""}, "effort": {a.level: a.effort}}
+        step = {"id": a.role, "role": a.role, "output": a.role + ".md"}
+    else:
+        if not (a.workflow and a.step and a.level):
+            raise KitError("need <workflow> <step> --level, or --role X --effort Y")
+        wf, step = get_step(cfg, a.workflow, a.step)
+    if "lead" in step:
+        raise KitError("step %s is done by the lead: %s" % (step["id"], step["lead"]))
+    if a.level not in wf["levels"]:
+        raise KitError("level %s is not in the workflow" % a.level)
+    task, workdir = Path(a.task_dir).resolve(), Path(a.workdir).resolve()
+    stack = pick_stack(cfg, workdir, a.stack)
+    step, stack_notes = apply_stack(cfg, stack, step)
+    base = dict(step=step["id"], role=step["role"], level=a.level, stack=",".join(stack) or None)
+    if step.get("levels") and a.level not in step["levels"]:
+        print("SKIP: step %s is not part of level %s" % (step["id"], a.level))
+        return EXIT_SKIP
+    cond = condition(step, workdir, a.base, a.approved)
+    if cond == "ask":
+        print("ASK: %s  (if the user agrees, rerun with --approved)" % step["when"]["ask_user"])
+        return EXIT_ASK
+    if cond == "skip":
+        print("SKIP: condition of step %s does not match the diff" % step["id"])
+        if not a.dry_run:
+            task.mkdir(parents=True, exist_ok=True)
+            append_log(task, status="skip", vendor=None, reason="condition not met", **base)
+        return EXIT_SKIP
+    if a.vendor and not a.reason:
+        raise KitError("--vendor requires --reason")
+    role = cfg["roles"][step["role"]]
+    effort = wf["effort"][a.level]
+    out = task / step["output"]
+    prompt_file = task / ("%s.prompt.md" % step["id"])
+    context = Path(a.context).read_text(encoding="utf-8") if a.context else ""
+    if as_list(role.get("must_differ_from")):
+        hits = blind_hits(cfg, context)
+        if hits:
+            raise KitError("context reveals a vendor/model name (%s): role %s must be independent, remove the names for unbiased review"
+                           % (", ".join(hits), step["role"]))
+    full = "%s%s\n\n## Task\n\nWorking directory: %s\nOutput file: %s\n\n%s\n" % (
+        role["body"].rstrip(), stack_notes, workdir, out, context)
+    pointer = "Read your full instructions from %s and follow them exactly." % prompt_file
+    same_ok = bool(cfg["policy"].get("same_vendor_fallback"))
+    blocked = blocked_vendors(role, read_log(task), a.lead)
+    vendors = candidates(cfg, step["role"], read_log(task), a.lead, a.vendor, same_ok=same_ok)
+    tries = cfg["policy"]["max_failures_per_step"]
+    plan = [vendors[min(i, len(vendors) - 1)] for i in range(tries)]
+
+    if a.dry_run:
+        for i, v in enumerate(plan, 1):
+            cmd = build_cmd(cfg["vendors"][v], resolve_bin(cfg["vendors"][v]), role["access"], effort, workdir, pointer)
+            print("attempt %d: vendor=%s effort=%s access=%s\n  %s" % (i, v, effort, role["access"], subprocess.list2cmdline(cmd)))
+        print("stack: %s; prompt (%d chars) would be written to %s; output %s" % (",".join(stack) or "-", len(full), prompt_file, out))
+        return 0
+
+    task.mkdir(parents=True, exist_ok=True)
+    prompt_file.write_text(full, encoding="utf-8")
+    timeout = cfg["policy"]["timeout_minutes"] * 60
+    for i, v in enumerate(plan, 1):
+        vcfg = cfg["vendors"][v]
+        if a.vendor:
+            reason = a.reason
+        elif v == role["prefer"]:
+            reason = "prefer"
+        else:
+            reason = "fallback: %s" % ", ".join(x for x in role["vendors"] if x not in vendors) if i == 1 else "fallback after failure"
+        diversity = "same-vendor" if v in blocked else "diverse"
+        if diversity == "same-vendor":
+            reason = "same-vendor fallback (clean context, no other usable vendor; same as %s)" % blocked[v]
+        cmd = build_cmd(vcfg, resolve_bin(vcfg), role["access"], effort, workdir, pointer)
+        stdout_p = state_dir(task) / ("%s.%d.%s.log" % (step["id"], i, v))
+        start = time.time()
+        try:
+            with open(stdout_p, "wb") as so, open(str(stdout_p) + ".err", "wb") as se:
+                rc = subprocess.run(cmd, cwd=str(workdir), stdin=subprocess.DEVNULL, stdout=so, stderr=se,
+                                    timeout=timeout).returncode
+        except subprocess.TimeoutExpired:
+            rc = "timeout"
+        except OSError as e:
+            rc = "oserror: %s" % e
+        secs = round(time.time() - start)
+        ok = rc == 0 and out.is_file() and out.stat().st_mtime >= start - 2
+        status = "ok" if ok else "fail"
+        append_log(task, status=status, vendor=v, reason=reason, diversity=diversity, effort=effort, attempt=i, seconds=secs,
+                   cost_usd=read_cost(vcfg, stdout_p), exit=rc, output=str(out) if ok else None, **base)
+        print("%s: step=%s vendor=%s attempt=%d %ss exit=%s%s" % (status.upper(), step["id"], v, i, secs, rc,
+                                                             " output=%s" % out if ok else " log=%s" % stdout_p))
+        if ok:
+            print("RESULT: %s" % out)
+            return 0
+    print("FAIL: step %s failed %d times. Stop and tell the user." % (step["id"], tries))
+    return EXIT_FAIL
+
+
+def cmd_log(a, cfg):
+    """Record a step the lead did itself (inline) or a step skipped with a reason; must_differ_from is still enforced."""
+    wf, step = get_step(cfg, a.workflow, a.step)
+    task = Path(a.task_dir).resolve()
+    task.mkdir(parents=True, exist_ok=True)
+    entry = dict(step=step["id"], role=step.get("role"), level=a.level, status=a.status, reason=a.reason)
+    if a.status == "ok":
+        if "role" not in step:
+            raise KitError("lead steps need no log")
+        role = cfg["roles"][step["role"]]
+        if not role.get("inline"):
+            raise KitError("role %s does not allow the lead to do it inline (needs inline: true in the role)" % step["role"])
+        if a.vendor not in role["vendors"]:
+            raise KitError("vendor %s is not in the vendors of role %s" % (a.vendor, step["role"]))
+        blocked = blocked_vendors(role, read_log(task), a.lead)
+        if a.vendor in blocked:
+            raise KitError("vendor %s violates must_differ_from (%s)" % (a.vendor, blocked[a.vendor]))
+        entry.update(vendor=a.vendor, mode="inline")
+    append_log(task, **entry)
+    print("logged: %s %s" % (step["id"], a.status))
+    return 0
+
+
+def cmd_report(a, cfg):
+    entries = read_log(a.task_dir)
+    print("| Step | Role | Vendor | Attempt | Reason | Effort | Seconds | Cost USD | Status | Diversity |")
+    print("|---|---|---|---|---|---|---|---|---|---|")
+    secs = cost = 0
+    for e in entries:
+        secs += e.get("seconds") or 0
+        cost += e.get("cost_usd") or 0
+        print("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % tuple(
+            "-" if e.get(k) is None else e.get(k)
+            for k in ("step", "role", "vendor", "attempt", "reason", "effort", "seconds", "cost_usd", "status", "diversity")))
+    print("\nTotal: %d step-log, %ds, $%.2f (only vendors that report cost; agy/codex are subscriptions)" % (len(entries), secs, cost))
+    same = sum(1 for e in entries if e.get("diversity") == "same-vendor" and e.get("status") == "ok")
+    if same:
+        print("Warning: %d step(s) ran on the same vendor as the step they must be independent from (clean context, but shared model blind spots)." % same)
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="team-core engine")
+    ap.add_argument("--kit", default=str(KIT), help="team-core directory (default: parent of scripts/)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("validate")
+    p = sub.add_parser("plan")
+    p.add_argument("workflow")
+    p.add_argument("--level", required=True)
+    p.add_argument("--lead")
+    p.add_argument("--workdir", help="for stack auto-detection")
+    p.add_argument("--stack", help="stack name(s), or none")
+    p = sub.add_parser("run")
+    p.add_argument("workflow", nargs="?")
+    p.add_argument("step", nargs="?")
+    for f in ("--workdir", "--task-dir"):
+        p.add_argument(f, required=True)
+    for f in ("--level", "--role", "--effort", "--context", "--lead", "--base", "--vendor", "--reason", "--stack"):
+        p.add_argument(f)
+    p.add_argument("--approved", action="store_true")
+    p.add_argument("--dry-run", action="store_true")
+    p = sub.add_parser("log")
+    for f in ("--task-dir", "--workflow", "--step", "--reason"):
+        p.add_argument(f, required=True)
+    p.add_argument("--level")
+    p.add_argument("--vendor")
+    p.add_argument("--lead")
+    p.add_argument("--status", choices=("ok", "skip"), default="ok")
+    p = sub.add_parser("report")
+    p.add_argument("--task-dir", required=True)
+    p = sub.add_parser("score")
+    for f in ("--workflow", "--step", "--role", "--subject-vendor", "--subject-model", "--judge-vendor",
+              "--judge-model", "--task-file", "--scores"):
+        p.add_argument(f, required=True)
+    p.add_argument("--stack")
+    p.add_argument("--level")
+    p.add_argument("--outcome", choices=("pass", "fail", "error"), required=True)
+    p.add_argument("--seconds", type=int)
+    p.add_argument("--cost-usd", type=float)
+    p.add_argument("--not-blind", action="store_true")
+    p = sub.add_parser("blind")
+    for f in ("--task-dir", "--workflow", "--step", "--role", "--task-file"):
+        p.add_argument(f, required=True)
+    p.add_argument("--candidate", action="append", required=True, help="vendor:model=path:pass|fail|error")
+    p.add_argument("--stack")
+    p.add_argument("--level")
+    p.add_argument("--effort", choices=EFFORTS)
+    p.add_argument("--judges", help="limit judge vendors, e.g. claude,agy")
+    p = sub.add_parser("panel")
+    for f in ("--task-dir", "--results", "--rubric"):
+        p.add_argument(f, required=True)
+    p.add_argument("--modes", help="json {category: auto|auto-pass|human, _default: human} from calibration")
+    p.add_argument("--system-vendor", help="vendor of the system under test: excluded from judging")
+    p.add_argument("--judges", help="limit judge vendors, e.g. claude,codex")
+    p.add_argument("--min-agree", type=float, default=1.0, help="minimum share of agreeing votes (default 1.0 = all judges)")
+    p.add_argument("--effort", choices=EFFORTS)
+    p = sub.add_parser("agree")
+    for f in ("--task-dir", "--labels"):
+        p.add_argument(f, required=True)
+    p.add_argument("--min-agree", type=float, default=1.0)
+    p.add_argument("--min-samples", type=int, default=20)
+    p = sub.add_parser("aggregate")
+    p.add_argument("--check", action="store_true")
+    a = ap.parse_args(argv)
+    try:
+        cfg = load(a.kit)
+        if a.cmd != "validate":
+            errs = validate(cfg)
+            if errs:
+                raise KitError("config error, run 'kit.py validate': " + errs[0])
+        return {"validate": cmd_validate, "plan": cmd_plan, "run": cmd_run, "log": cmd_log,
+                "report": cmd_report, "score": cmd_score, "blind": cmd_blind, "panel": cmd_panel, "agree": cmd_agree,
+                "aggregate": cmd_aggregate}[a.cmd](a, cfg)
+    except (KitError, OSError, ValueError) as e:
+        print("ERROR: %s" % e, file=sys.stderr)
+        return EXIT_USAGE
+
+
+if __name__ == "__main__":
+    sys.exit(main())

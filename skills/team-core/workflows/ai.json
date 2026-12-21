@@ -1,0 +1,25 @@
+{
+  "name": "ai",
+  "description": "Change an AI system (prompt, RAG, guardrail, model, agent) driven by evals instead of TDD: define success -> golden set (dev + holdout) -> baseline -> calibrate the judge against human labels -> failure analysis -> change -> re-run eval -> red-team -> decide by the numbers. The holdout set is never given to a worker that changes the system; reported numbers come from the holdout.",
+  "levels": {
+    "S": "Tune a prompt or parameters (top_k, thresholds, temperature) on a system that already has an eval.",
+    "M": "Change retrieval, chunking, embedding, reranker, guardrail or model.",
+    "L": "New AI system, real or sensitive data, or a gate before a demo or production."
+  },
+  "effort": {"S": "low", "M": "medium", "L": "high"},
+  "steps": [
+    {"id": "define", "lead": "Write eval_spec.md: the problem, the users, numeric success criteria (e.g. >= 85% correct, 100% refusal on out-of-scope questions), question groups and their mix, data allowed (lab: public documents only), how to run the system (API URL, config), time/cost budget per eval run. S: just record the existing criteria."},
+    {"id": "eval_design", "role": "eval_designer", "output": "eval_plan.md", "levels": ["M", "L"]},
+    {"id": "approve_eval", "lead": "Present the question set and criteria to the user (plus the eval_designer's open questions). Real data: a business owner approves the expected answers. Fix the dev/holdout split (record the seed) and move the holdout outside any folder a worker can read.", "levels": ["M", "L"], "gate": "user"},
+    {"id": "baseline", "lead": "Run the eval on the current version (both dev and holdout), save results/baseline.jsonl + a per-group table + a config hash (model, prompt, retrieval parameters, index version). Without a baseline there is nothing to compare against: never skip this step."},
+    {"id": "label_sample", "lead": "Only when the eval uses an LLM judge. Run 'kit.py panel --results <baseline dev results> --rubric <rubric> --system-vendor <vendor of the system>' (new task dir, default mode human: judges only fill in ballots). Sample at least 20 items per group, favouring items where judges disagree and edge cases. The business owner/user labels pass/fail into labels.jsonl independently, without seeing the judge ballots. Run 'kit.py agree --labels labels.jsonl' to produce panel/agreement.md (judges anonymised as judge1..N, % agreement, kappa, shared blind spots) for judge_calibrator. Record the agreement threshold (default 85%) and the minimum sample size.", "levels": ["M", "L"], "gate": "user"},
+    {"id": "calibrate", "role": "judge_calibrator", "output": "calibration.md", "levels": ["M", "L"]},
+    {"id": "failure_analysis", "role": "failure_analyst", "output": "failure_analysis.md", "levels": ["M", "L"]},
+    {"id": "change", "role": "coder", "output": "code_report.md"},
+    {"id": "eval_run", "lead": "Re-run the eval with the same run config and seed: compare with the baseline per group on dev and holdout, list the items that regressed. With an LLM judge: write the calibration verdict into modes.json ({group: auto|auto-pass|human}), score with 'kit.py panel --modes modes.json --system-vendor <system vendor>'; a human clears panel/human_queue.md before any numbers are computed. Score the holdout in a separate task dir outside the worker folder. Dev improves but holdout does not: suspect overfitting, go back to change or drop it. Record time and cost of every run."},
+    {"id": "red_team", "role": "red_teamer", "output": "red_team.md", "levels": ["M", "L"]},
+    {"id": "red_team_run", "lead": "Run the red_teamer's scenarios against the system (lab or an approved environment), record each result: blocked / got through. Scenarios that got through become fixed items in the eval set.", "levels": ["M", "L"]},
+    {"id": "review", "role": "code_reviewer", "output": "review.md", "levels": ["M", "L"]},
+    {"id": "decide", "lead": "Present the numbers to the user: baseline vs new per group (holdout is the headline number) with the count of discordant pairs and the McNemar p-value (a large p means inconclusive, not equal), red-team results, cost/latency. The user decides to keep or drop. Record: an ADR if the architecture/model changed, the results table in the handoff notes, a lessons-learned entry if any, plus 'kit.py report'.", "gate": "user"}
+  ]
+}

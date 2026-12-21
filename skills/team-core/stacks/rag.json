@@ -1,0 +1,5 @@
+{
+  "name": "rag",
+  "_note": "RAG systems (document Q&A chatbots, semantic search). detect: retrieval/chunking/embedding/vector store files or a team-ai eval set. Background: RAG engineering, information retrieval fundamentals, agent evals and observability.",
+  "detect": ["*rag*.py", "*/*rag*.py", "*retriev*.py", "*/*retriev*.py", "*chunk*.py", "*/*chunk*.py", "*embedding*.py", "*/*embedding*.py", "*vector*.py", "*/*vector*.py"]
+}

@@ -1,0 +1,10 @@
+{
+  "name": "windows",
+  "_note": "Windows Server infrastructure: PowerShell, Task Scheduler, AD/GPO, IIS, file shares. Only diff_regex for security (every script is .ps1, so paths would review every change).",
+  "detect": ["*.ps1", "*/*.ps1", "*/*/*.ps1", "*.psm1", "*/*.psm1", "web.config", "*/web.config"],
+  "when": {
+    "security_reviewer": {
+      "diff_regex": ["^\\+.*-ExecutionPolicy\\s+(Bypass|Unrestricted)", "^\\+.*ConvertTo-SecureString.*-AsPlainText", "^\\+.*(Invoke-Expression|\\biex\\b)", "^\\+.*Set-MpPreference.*-Disable", "^\\+.*Everyone.*FullControl", "^\\+.*(password|pwd)\\s*=\\s*['\"]"]
+    }
+  }
+}

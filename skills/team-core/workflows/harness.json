@@ -1,0 +1,20 @@
+{
+  "name": "harness",
+  "description": "Measure and improve the harness around the AI (does a skill trigger when it should, are rules like 'write lessons to memory' followed) with before/after numbers instead of impressions: define behaviour and metrics -> case set (dev + holdout) -> measure baseline -> harness_engineer diagnoses -> user approves changes -> change (hooks/checks first, descriptions next, instructions last) -> re-measure with the same setup -> decide by the numbers.",
+  "levels": {
+    "S": "Edit one skill's description, with an existing case set.",
+    "M": "Several skills, or adding/changing hooks or CI checks; a new case set.",
+    "L": "Global instructions, settings shared across machines, or multi-turn behaviour (memory writes, rule compliance)."
+  },
+  "effort": {"S": "low", "M": "medium", "L": "high"},
+  "steps": [
+    {"id": "define", "lead": "Write harness_spec.md: the behaviour to measure (skill triggering | memory writes | rule X), metrics (trigger rate, false trigger rate, compliance rate), a safe way to measure (skills: scripts/trigger_eval.py, read tools + Skill only, no MCP, no saved sessions), repetitions per case (default 2, S: 1), cost budget, limits of the measurement (first turn only, no Bash/MCP)."},
+    {"id": "cases", "role": "eval_designer", "output": "cases_plan.md", "levels": ["M", "L"]},
+    {"id": "baseline", "lead": "Check frontmatter first (scripts/check_skills.py). Measure against the actually installed version (~/.claude/skills), save results + summary + CLI and model versions. Record the list of loaded skills (init event): an expected skill missing from it is a loading bug, fix it before measuring further."},
+    {"id": "diagnose", "role": "harness_engineer", "output": "diagnosis.md"},
+    {"id": "approve_change", "lead": "Present the proposal to the user by layer (hook/check, description, instructions), the cases expected to be fixed and the risk of false triggers. Editing settings/hooks/global CLAUDE.md is a configuration change: the user approves each item.", "gate": "user"},
+    {"id": "change", "lead": "Make the change in this repo (SKILL.md, hooks, checks), run scripts/check_skills.py and the tests, sync to the measuring machine. One group of changes per measurement so you know which change had an effect."},
+    {"id": "remeasure", "lead": "Re-measure with the same case set, same setup, same repetitions: dev and holdout. Dev improves but holdout does not: the description is matching the dev set's wording, go back to diagnose. Include the count of cases that flipped (right before, wrong after; wrong before, right after)."},
+    {"id": "decide", "lead": "Present the before/after table per skill to the user (holdout is the headline number), false triggers, measurement cost. The user decides to keep or drop. Record: results in the handoff/lessons-learned notes, add new failure cases to the set, plus 'kit.py report'.", "gate": "user"}
+  ]
+}

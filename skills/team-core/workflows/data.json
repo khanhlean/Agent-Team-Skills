@@ -1,0 +1,23 @@
+{
+  "name": "data",
+  "description": "Reports, SQL views, dashboards, KPIs, data aggregation jobs: define metrics -> source map -> (critique) -> business owner approves -> build -> independent reconciliation against the source -> review -> deliver. Correctness is measured by numeric reconciliation (control totals match, sampled records match source documents), not by unit tests. Workers never touch the real database: the lead runs every query.",
+  "levels": {
+    "S": "Adjust an existing query/report (columns, filters, formatting) without changing a metric definition.",
+    "M": "New report, view, dashboard or metric for internal use.",
+    "L": "Financial, accounting or tax figures, or numbers for the board/external parties; sensitive data (salary, cost price, customers); jobs that write or modify data."
+  },
+  "effort": {"S": "low", "M": "medium", "L": "high"},
+  "steps": [
+    {"id": "define", "lead": "Write data_spec.md: the business question and who uses the numbers, each metric (formula, period, unit, currency, rounding, exclusions, which document states count), the source of truth to reconcile against (general ledger, the ERP's standard report, figures the business team already uses) and the allowed tolerance. S: only record what changes."},
+    {"id": "source_map", "lead": "Source map: tables/fields, join keys (1-1 or 1-n), filters, timezone/cut-off date, read-only account (READ UNCOMMITTED / no table locks, per team guidelines). Sensitive data: anonymise or use synthetic samples before putting anything in a folder workers read. Write it into data_spec.md.", "levels": ["M", "L"]},
+    {"id": "spec_critique", "role": "spec_critic", "output": "spec_critique.md", "levels": ["L"]},
+    {"id": "approve_def", "lead": "Present to the user (and the business owner if the numbers leave the team) the metric definitions, source of truth and tolerance, plus the critic's questions. Build only after the definitions are approved.", "levels": ["M", "L"], "gate": "user"},
+    {"id": "build", "role": "coder", "output": "code_report.md"},
+    {"id": "reconcile", "role": "data_reconciler", "output": "reconcile_plan.md"},
+    {"id": "reconcile_run", "lead": "Run the data_reconciler's checks on real data (read-only account), record each result: match / mismatch (by how much, which rows). Mismatch beyond tolerance: go back to build, or explain it by the definition (record why, ask the user if it is a business question). Never adjust numbers to make them match."},
+    {"id": "review", "role": "code_reviewer", "output": "review.md", "levels": ["M", "L"]},
+    {"id": "security", "role": "security_reviewer", "output": "security_review.md", "levels": ["M", "L"],
+     "when": {"ask_user": "The report/dashboard uses sensitive data (salary, cost price, customers, personal data) or opens it to new viewers: let security_reviewer check permissions and where the data goes?"}},
+    {"id": "deliver", "lead": "Present to the user: the numbers, the reconciliation table (match/mismatch and explanations), known limitations. For L the business owner signs off. Deploy per the repo's process (test -> prod when the user says so). Record: handoff notes, a lessons-learned entry for any data trap found, plus 'kit.py report'.", "gate": "user"}
+  ]
+}

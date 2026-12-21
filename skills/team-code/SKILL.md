@@ -1,0 +1,39 @@
+---
+name: team-code
+description: Run a coding task through a cross-vendor agent team (spec, critique, tests, code, review) by calling other AI CLIs non-interactively, with the current agent as lead. Use when the user asks to run a task "qua đội agent", "pipeline", "S/M/L", or wants several AIs to check each other's work.
+---
+
+# Team code: workflow `code`
+
+This skill is the coding process. Roles, vendor choice, CLI calls and logging come from the **team-core** skill (sibling folder `../team-core/`): read its `SKILL.md` first and follow it. Steps, levels and conditions are in `../team-core/workflows/code.json`; show them with `kit.py plan code --level <S|M|L> --lead <you>`.
+
+Why non-interactive: a print/exec call ends with an exit code and a result file, so there is no screen-scraping or status guessing. Nothing is committed by any agent.
+
+## Process rules specific to coding
+
+- Business decisions always belong to the user. The `grill` step uses the `grilling` skill: one question at a time, each with a recommended answer. The approved `spec.md` is the only gate; after it, phase B (tests -> code -> review) runs without stops, except a business question the spec does not answer or the engine's stop (exit 1).
+- If an S task turns out to need a business decision, move it to M.
+- Tiny UI tweaks (a label, a colour, spacing) do not need this workflow: do them directly. UI-heavy work (several screens, a new layout): run `coder` with `--vendor agy --reason "multi-screen UI"`; this is an assumption to check against `kit.py report` data, and agy has no permission flags, so review its diff closely.
+- TDD at every level: a failing test exists before the fix. In S the coder writes the regression test first and records its red output; the reviewer checks it. Test-only tasks (covering existing code) expect green.
+- Tests already written by QA (a commit to cherry-pick): they are the gate. Cherry-pick them into the worktree, confirm they are red, log the `tests` step as skipped with that reason.
+
+## Workspace
+
+- One git worktree + branch per task, from the repo's main dev branch. Never work in a checkout other people or services use. `--workdir` = the worktree.
+- Task folder (`--task-dir`): `plans/<project>/<task>/` inside the worktree. Keep it out of what you bring back.
+- Read the repo's `AGENTS.md`/`CLAUDE.md` before creating the worktree: test command, test-environment rules (e.g. a container that only mounts some paths).
+- Framework-specific setup (e.g. Odoo conf and fast test flags) is in the stack's `## lead` notes, printed by `kit.py plan ... --workdir <W>`; the engine detects the stack from the workdir.
+- Workers do not run the full suite; you do (a full run can take minutes). Give them the narrow test command in the context.
+
+## Bring back and report
+
+- Check line endings: `git diff <base> | cat -A | grep '^[-+]'` must not flip `^M` on lines the worker did not mean to change (workers drop CR in CRLF files).
+- In the worktree `git add -A <paths>` (workers create files at any step), then `git diff --cached --binary <base>` -> in the main checkout `git apply --check` -> `git apply`; confirm with `diff -rq` between the two module folders, run the test command there, `git add` the changed paths. Do not commit unless the user says so.
+- Once the main checkout is green, remove the worktree, its branch and the per-task conf (`git worktree remove --force`, `git branch -D`, `rm`).
+- Close the item in the module's PLAN/README if the repo uses them.
+- Report: level, `kit.py report` table (step, vendor, reason, time, cost), totals, test result, review and security verdicts with findings, what is staged, what is left. The user wants time and cost at the end of every run.
+
+## Limits (known, 2026-12-18)
+
+- Never use `--no-verify` on any commit, even a throwaway gate commit in the worktree.
+- Model names and CLI flags change: when a call fails on them, fix `../team-core/vendors.json` (check `agy models` and the CLIs' `--help`), not this file.

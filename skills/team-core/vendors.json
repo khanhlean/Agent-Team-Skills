@@ -1,0 +1,38 @@
+{
+  "_note": "Adapter for each CLI. cmd: argv list; '{access}' is a single element replaced by the list in access[<level>] (or access['*']). Other {vars} come from effort[<low|medium|high>] + bin, workdir, prompt. bin: tried in order (name on PATH, path, or glob). The CLI runs with cwd=workdir and stdin closed. To change a CLI's flags/model: edit only this file.",
+  "claude": {
+    "bin": ["claude", "~/.vscode-server/extensions/anthropic.claude-code-*/resources/native-binary/claude", "~/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude", "~/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude.exe"],
+    "cmd": ["{bin}", "-p", "--model", "opus", "--effort", "{effort}", "--output-format", "json", "{access}", "--", "{prompt}"],
+    "access": {
+      "read-only": ["--allowedTools", "Read,Grep,Glob,Write,Bash(git diff:*),Bash(git status:*),Bash(git log:*),Bash(git show:*)"],
+      "write-tests": ["--permission-mode", "acceptEdits", "--allowedTools", "Read,Grep,Glob,Edit,Write,Bash"],
+      "write-code": ["--permission-mode", "acceptEdits", "--allowedTools", "Read,Grep,Glob,Edit,Write,Bash"]
+    },
+    "access_note": "Restricted by --allowedTools (hard limit). read-only still allows Write so the worker can write its result file.",
+    "effort": {"low": {"effort": "low"}, "medium": {"effort": "medium"}, "high": {"effort": "high"}},
+    "cost_json_field": "total_cost_usd"
+  },
+  "codex": {
+    "bin": [
+      "codex",
+      "~/.vscode-server/extensions/openai.chatgpt-*/bin/linux-x86_64/codex",
+      "~/.vscode/extensions/openai.chatgpt-*/bin/linux-x86_64/codex",
+      "~/.vscode/extensions/openai.chatgpt-*/bin/windows-x86_64/codex.exe"
+    ],
+    "cmd": ["{bin}", "exec", "-C", "{workdir}", "--skip-git-repo-check", "-m", "gpt-6.3-astra", "-c", "model_reasoning_effort={reasoning}", "{access}", "{prompt}"],
+    "access": {
+      "read-only": ["--sandbox", "workspace-write"],
+      "write-tests": ["--dangerously-bypass-approvals-and-sandbox"],
+      "write-code": ["--dangerously-bypass-approvals-and-sandbox"]
+    },
+    "access_note": "write-*: no sandbox so the worker can run tests itself (e.g. Odoo via sudo + Docker). read-only: workspace-write sandbox (can write result files in workdir), NOT yet tested for real.",
+    "effort": {"low": {"reasoning": "low"}, "medium": {"reasoning": "medium"}, "high": {"reasoning": "high"}}
+  },
+  "agy": {
+    "bin": ["agy", "~/.gemini/bin/agy", "~/.gemini/bin/agy.exe"],
+    "cmd": ["{bin}", "--dangerously-skip-permissions", "--model", "{model}", "--output-format", "json", "{access}", "--print={prompt}"],
+    "access": {"*": []},
+    "access_note": "agy has no verified permission-restricting flag: access is enforced only by the role prompt + the lead checking the diff. Accepted risk (2026-12-19), do not re-report in reviews. The prompt must be attached as --print= ('-p <x>' swallows the next flag).",
+    "effort": {"low": {"model": "Gemini Neon (Medium)"}, "medium": {"model": "Gemini Neon (Medium)"}, "high": {"model": "Gemini Neon (High)"}}
+  }
+}

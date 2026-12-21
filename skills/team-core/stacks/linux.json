@@ -1,0 +1,10 @@
+{
+  "name": "linux",
+  "_note": "Linux infrastructure: Docker, systemd, nginx, cron, CI. Only diff_regex for security (Dockerfile/compose paths are already in the code workflow).",
+  "detect": ["Dockerfile", "*/Dockerfile", "docker-compose*.yml", "*.service", "*/*.service", "*/systemd/*", "*nginx*.conf", "*/nginx/*", ".github/workflows/*.yml"],
+  "when": {
+    "security_reviewer": {
+      "diff_regex": ["^\\+.*--privileged", "^\\+.*chmod\\s+-?R?\\s*(777|666)", "^\\+.*NOPASSWD", "^\\+.*(curl|wget)[^|]*\\|\\s*(sudo\\s+)?(sh|bash)\\b", "^\\+.*network_mode:\\s*host", "^\\+.*0\\.0\\.0\\.0:"]
+    }
+  }
+}

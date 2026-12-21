@@ -1,0 +1,10 @@
+{
+  "name": "agent",
+  "_note": "AI agents with tools (MCP, function calling, agents running many steps on their own). detect: agent/tool/MCP files. diff_regex for security: running code/shell from model output, SQL built by string concatenation. Background: harness engineering, agent evals and observability, AI security and guardrails, tool integration and access control.",
+  "detect": ["*agent*.py", "*/*agent*.py", "*/tools/*.py", "*/*/tools/*.py", "*mcp*.py", "*/*mcp*.py", ".mcp.json", "mcp*.json", "*agent*.ts", "*/*agent*.ts"],
+  "when": {
+    "security_reviewer": {
+      "diff_regex": ["^\\+.*\\b(eval|exec)\\s*\\(", "^\\+.*shell\\s*=\\s*True", "^\\+.*os\\.system\\s*\\(", "^\\+.*f[\"'](SELECT|INSERT|UPDATE|DELETE)\\b", "^\\+.*(dangerously|skip[_-]?permissions|bypass)"]
+    }
+  }
+}
