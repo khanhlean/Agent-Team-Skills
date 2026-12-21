@@ -2,6 +2,12 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); the plugin version in `.claude-plugin/` must match the top entry.
 
+## [0.2.0] - 2026-12-21
+
+### Changed
+- Scores and `leaderboard.json` moved to a data-only `leaderboard` branch, rebuilt by that branch's own workflow; `main` holds code only and can stay protected.
+- Task folders outside repos go under `TEAM_CORE_TASKS` (default `~/.team-core/tasks`), never relative to the current directory.
+
 ## [0.1.0] - 2026-12-21
 
 ### Added

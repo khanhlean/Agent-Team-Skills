@@ -103,7 +103,7 @@ Most of it is optional. Put these in your `AGENTS.md`/`CLAUDE.md` or your enviro
 | Setting | Where | Default |
 |---|---|---|
 | Helpdesk knowledge base | A line `Helpdesk knowledge base: <folder, wiki or MCP notes path>` in `AGENTS.md`/`CLAUDE.md` | Asks once; offers `helpdesk-notes.md` |
-| Score history location | `TEAM_CORE_DATA=<dir>` | Inside the installed skill, which is overwritten on update |
+| Score history location | `TEAM_CORE_DATA=<dir>`: a worktree of the `leaderboard` branch | Inside the installed skill, which is overwritten on update |
 | Machine label for scores | `TEAM_CORE_MACHINE=<name>` (hashed before writing) | Hostname + MAC, hashed |
 | Per-task logs | `TEAM_CORE_STATE=<dir>` | `~/.team-core/state` |
 | Task folders outside repos | `TEAM_CORE_TASKS=<dir>` | `~/.team-core/tasks` |
@@ -133,7 +133,7 @@ skills/team-core/
   vendors.json           CLI adapters: binary lookup, argv template, access flags, effort mapping
   policy.json            retries, timeout, scoring rules
   scripts/kit.py         engine: validate | plan | run | log | report | score | blind | panel | agree | aggregate
-  data/                  scores/<machine>.jsonl (hashes only, no task content) → leaderboard.json (built by CI)
+  data/                  empty fallback; real scores live on the `leaderboard` branch (see below)
 ```
 
 - **Two layers of decision.** The workflow decides *which steps run*, from the level and the conditions. The engine decides *which vendor runs each step*: preferred vendor first, then fallback if a CLI is missing or fails, always respecting `must_differ_from`. The lead may override the vendor with a written reason, but it cannot break the independence rule.
@@ -142,18 +142,22 @@ skills/team-core/
 
 ### Scores and leaderboard
 
-After a judged step, `kit.py score` appends one row to `data/scores/<machine>.jsonl`. A row holds the role, vendor, model, outcome and 1–5 scores, plus a hash of the task (never its content). The machine id is a short hash. On push, CI runs `kit.py aggregate` and commits `data/leaderboard.json`:
+Scores live on a separate **`leaderboard` branch** (data only), so machines and CI can push there while `main` stays protected. After a judged step, `kit.py score` appends one row to `scores/<machine>.jsonl` in `$TEAM_CORE_DATA`. A row holds the role, vendor, model, outcome and 1–5 scores, plus a hash of the task (never its content). The machine id is a short hash. When scores are pushed to that branch, its CI runs `kit.py aggregate` and commits `leaderboard.json`:
 
 - value = 60% objective outcome + 40% judge score, scaled to 5
 - weights halve every 60 days; a newer model of the same vendor marks older rows `stale`
 - a row is `confirmed` once it has 10 samples from at least 2 machines; self-judged rows are dropped
 
-Installed skills (plugin or `install.py`) are overwritten on update. To keep score history, point the engine at a durable folder, for example your clone of this repo:
+Set up once per machine (installed skills are overwritten on update, so scores must live outside them):
 
 ```bash
-export TEAM_CORE_DATA=~/Agent-Team-Skills/skills/team-core/data
-export TEAM_CORE_MACHINE=my-laptop   # optional; hashed before it is written
+git clone https://github.com/khanhlean/Agent-Team-Skills.git ~/Agent-Team-Skills   # skip if already cloned
+git -C ~/Agent-Team-Skills worktree add ~/.team-core/data leaderboard
+export TEAM_CORE_DATA=~/.team-core/data   # add to your shell profile
+export TEAM_CORE_MACHINE=my-laptop        # optional; hashed before it is written
 ```
+
+After scoring: `cd ~/.team-core/data && git pull --rebase && git add scores && git commit -m "scores" && git push`. On a fork, scores go to your fork's `leaderboard` branch.
 
 ## Extending
 
