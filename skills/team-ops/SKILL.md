@@ -22,7 +22,7 @@ This skill is the ops process. Roles, vendor choice, CLI calls and logging come 
 
 ## Workspace
 
-- Task folder (`--task-dir`): `ops/<system>/<YYYY-MM-DD>-<task>/` in the repo that holds that system's scripts or docs; if there is none, a folder outside any repo the lead keeps. Never put secrets in it.
+- Task folder (`--task-dir`): `ops/<system>/<YYYY-MM-DD>-<task>/` in the repo that holds that system's scripts or docs; if there is none, ``${TEAM_CORE_TASKS:-~/.team-core/tasks}`/ops/<system>/<YYYY-MM-DD>-<task>/`. Always an absolute path: never create task folders relative to the current directory (often the user's home). Never put secrets in it.
 - `--workdir` = the evidence folder (task folder) or the repo with the scripts being changed. Stack detection rarely works on an evidence folder: pass `--stack` explicitly to `plan` and every `run`.
 - Files: `evidence.md`, `runbook.md`, `execution.md`, plus worker results. Redact passwords, tokens and personal data from logs before writing them.
 

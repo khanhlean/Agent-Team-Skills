@@ -55,6 +55,10 @@ Every server reads one settled table, `data/leaderboard.json`. Never read `data/
 - **Cross-scoring several AIs on one task** (`kit.py blind`): run the same task through each vendor (e.g. `kit.py run --role coder --vendor X --reason "blind"`, one task dir each, copy each output to a file), check each objectively (tests), then `kit.py blind --task-dir <new T> --workflow <wf> --step <s> --role <role that produced them> --stack <x|none> --level <L> --task-file <spec> --candidate <vendor>:<model>=<file>:pass|fail|error ... [--judges claude,agy]`. The engine shuffles them into `blind/A.md, B.md...`, keeps the map in its state dir, has every usable vendor (role `blind_judge`) score every candidate except its own vendor's, writes the score rows, and only then prints the map. Do not read the candidates and form your own ranking before it runs: you are not a judge. A candidate that names a vendor or model is refused: strip the name.
 - **CI** (`.github/workflows/team-core.yml`, job `leaderboard`) regenerates the table on push. `kit.py plan` prints `leaderboard goi y` per step when a row is confirmed. It is a hint: change a role's `prefer`/`prefer_why` only with the user's approval.
 
+## Where task folders go
+
+Task folders that do not belong in a repo live under `${TEAM_CORE_TASKS:-~/.team-core/tasks}/<workflow>/...`. Always pass an absolute `--task-dir`; never create task folders relative to the current directory, which is often the user's home.
+
 ## Running a workflow
 
 1. `kit.py plan <workflow> --level <L> --lead <your vendor> --workdir <W>`: follow the printed `Lead notes` of the detected stack (use `--stack <x>[,<y>]|none` if detection is wrong, and pass the same `--stack` to every `run`); show the user the level, one-line reason and the step list; wait for "ok". When unsure between levels, pick the higher one.
@@ -98,4 +102,4 @@ Never put opinions in it: no suspected cause, no proposed fix, no "I think". Per
 
 - Verify yourself: run the test command after tests and after code; never trust a worker's "pass" alone.
 - Workers run with weak or no sandbox (see `access_note` in `vendors.json`): limits are the working directory, role rules (no SSH, no production, no commit) and your diff check. Never give a worker a production config, database or credentials.
-- The task folder (prompts, results) stays out of what you bring back to the main checkout. The engine log (`kit_log.jsonl`) and CLI stdout live outside it, in `~/.ai-setup/state/<hash>/` (`AI_SETUP_STATE` overrides; `task_dir.txt` names the task), so a judge reading the task folder cannot see which vendor did which step. Use `kit.py report` to read them.
+- The task folder (prompts, results) stays out of what you bring back to the main checkout. The engine log (`kit_log.jsonl`) and CLI stdout live outside it, in `~/.team-core/state/<hash>/` (`AI_SETUP_STATE` overrides; `task_dir.txt` names the task), so a judge reading the task folder cannot see which vendor did which step. Use `kit.py report` to read them.

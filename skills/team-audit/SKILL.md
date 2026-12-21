@@ -17,7 +17,7 @@ This skill is the assessment process. Roles, vendor choice, CLI calls and loggin
 
 ## Workspace
 
-- Task folder `audits/<company>/<YYYY-MM-DD>-<scope>/` outside any public repo: `audit_scope.md`, `evidence/`, worker results, `report.md`.
+- Task folder ``${TEAM_CORE_TASKS:-~/.team-core/tasks}`/audit/<company>/<YYYY-MM-DD>-<scope>/` (absolute path, never relative to the current directory): `audit_scope.md`, `evidence/`, worker results, `report.md`.
 - `--workdir` = the task folder (evidence). Pass `--stack` explicitly; detection rarely works on an evidence folder.
 
 ## Report

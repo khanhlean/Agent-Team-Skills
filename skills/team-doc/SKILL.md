@@ -17,7 +17,7 @@ This skill is the writing process. Roles, vendor choice, CLI calls and logging c
 
 ## Workspace
 
-- Task folder `docs/<project>/<doc>/` in the project's repo or a working folder: `brief.md`, `facts.md`, `draft.md`, `critique.md`, final file.
+- Task folder `docs/<project>/<doc>/` in the project's repo, else ``${TEAM_CORE_TASKS:-~/.team-core/tasks}`/doc/<project>/<doc>/`: `brief.md`, `facts.md`, `draft.md`, `critique.md`, final file.
 - `--workdir` = the task folder. The final document is saved where the user keeps it (their notes, the repo, or a doc they choose).
 
 ## Report

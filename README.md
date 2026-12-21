@@ -106,6 +106,7 @@ Most of it is optional. Put these in your `AGENTS.md`/`CLAUDE.md` or your enviro
 | Score history location | `TEAM_CORE_DATA=<dir>` | Inside the installed skill, which is overwritten on update |
 | Machine label for scores | `TEAM_CORE_MACHINE=<name>` (hashed before writing) | Hostname + MAC, hashed |
 | Per-task logs | `TEAM_CORE_STATE=<dir>` | `~/.team-core/state` |
+| Task folders outside repos | `TEAM_CORE_TASKS=<dir>` | `~/.team-core/tasks` |
 | CLI flags and models | `skills/team-core/vendors.json` | Models used at the last test |
 
 ## Compatibility

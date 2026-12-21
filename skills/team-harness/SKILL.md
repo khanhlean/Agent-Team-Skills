@@ -17,7 +17,7 @@ This skill improves the layer around the AI (skills, hooks, instructions) and pr
 
 ## Workspace
 
-- Task folder `harness/<YYYY-MM-DD>-<behaviour>/` outside the repo: `harness_spec.md`, `baseline/`, `after/`, worker results.
+- Task folder ``${TEAM_CORE_TASKS:-~/.team-core/tasks}`/harness/<YYYY-MM-DD>-<behaviour>/` (absolute path, never relative to the current directory): `harness_spec.md`, `baseline/`, `after/`, worker results.
 - Changes are made in the AI-Setup repo on a branch, checked by CI (`skills` and `team-core` workflows), then synced to the machines measured.
 
 ## Report
