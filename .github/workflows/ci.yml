@@ -41,27 +41,3 @@ jobs:
         run: python skills/team-core/scripts/kit.py validate
       - name: Unit tests
         run: python -m unittest discover -s skills/team-core/scripts -v
-
-  # Aggregate per-machine score rows (data/scores/<machine>.jsonl) into data/leaderboard.json.
-  # Only CI writes the leaderboard; machines just pull and read it.
-  leaderboard:
-    needs: [skills, engine]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    concurrency:
-      group: leaderboard
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-      - name: Aggregate
-        run: |
-          git pull --ff-only
-          python3 skills/team-core/scripts/kit.py aggregate
-          if git diff --quiet -- skills/team-core/data/leaderboard.json; then echo "leaderboard unchanged"; exit 0; fi
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git config user.name "github-actions[bot]"
-          git add skills/team-core/data/leaderboard.json
-          git commit -m "chore(leaderboard): aggregate scores [skip ci]"
-          git push

@@ -558,7 +558,7 @@ def cmd_score(a, cfg):
                       judge=dict(vendor=a.judge_vendor, model=a.judge_model), blind=not a.not_blind,
                       task_file=a.task_file, scores=scores, outcome=a.outcome, seconds=a.seconds, cost_usd=a.cost_usd)
     v = row_value(row, rules)
-    print("scored: %s -> data/scores/%s.jsonl (score %s)%s" % (a.role, row["machine"], "-" if v is None else round(5 * v, 2),
+    print("scored: %s -> %s/scores/%s.jsonl (score %s)%s" % (a.role, data_dir(cfg), row["machine"], "-" if v is None else round(5 * v, 2),
           "" if row["blind"] else "  WARNING: not blind"))
     return 0
 
@@ -692,7 +692,7 @@ def cmd_blind(a, cfg):
             print("| %s | judge%d | %s | %s |" % (L, sorted(plan).index(j) + 1, " | ".join(str(scores[x]) for x in rules["criteria"]),
                                                 "-" if v is None else round(5 * v, 2)))
     print("\nUnblinded map (after scores were recorded): " + ", ".join("%s=%s/%s" % (L, c["vendor"], c["model"]) for L, c in zip(letters, cands)))
-    print("Written to data/scores/%s.jsonl; commit + push so CI updates the leaderboard." % machine_id())
+    print("Written to %s/scores/%s.jsonl; commit + push it to the leaderboard branch so CI rebuilds the table." % (data_dir(cfg), machine_id()))
     return 0
 
 
