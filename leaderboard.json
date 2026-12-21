@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "generated": "2026-12-21T04:56:59",
+  "generated": "2026-12-21T07:16:30",
   "rules": {
     "weight_outcome": 0.6,
     "min_samples": 10,
@@ -16,6 +16,32 @@
           "vendor": "codex",
           "model": "gpt-6.3-astra",
           "score": 5.0,
+          "pass_rate": 1.0,
+          "n": 3,
+          "errors": 0,
+          "machines": 1,
+          "blind_rate": 1.0,
+          "avg_seconds": null,
+          "avg_cost_usd": null,
+          "status": "provisional"
+        },
+        {
+          "vendor": "agy",
+          "model": "gemini-neon",
+          "score": 4.89,
+          "pass_rate": 1.0,
+          "n": 3,
+          "errors": 0,
+          "machines": 1,
+          "blind_rate": 1.0,
+          "avg_seconds": null,
+          "avg_cost_usd": null,
+          "status": "provisional"
+        },
+        {
+          "vendor": "claude",
+          "model": "opus",
+          "score": 4.78,
           "pass_rate": 1.0,
           "n": 3,
           "errors": 0,
