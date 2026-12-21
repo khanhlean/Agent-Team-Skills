@@ -112,7 +112,7 @@ Most of it is optional. Put these in your `AGENTS.md`/`CLAUDE.md` or your enviro
 
 | Component | Version tested | Notes |
 |---|---|---|
-| Python | 3.9 and 3.13 in CI; 3.14 locally | Standard library only. Written to run on 3.8+ |
+| Python | 3.10 and 3.13 in CI (Linux, Windows, macOS); 3.14 locally | Standard library only. 3.10+ supported |
 | OS | Linux, Windows, macOS (CI) | Developed on Linux; Windows paths supported in `vendors.json` |
 | Claude Code | 2.1.353 | Lead and worker (`claude -p --output-format json`) |
 | OpenAI Codex CLI | 0.179.0-alpha.5.1 | Worker (`codex exec`) |
