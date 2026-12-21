@@ -1,0 +1,41 @@
+name: leaderboard
+
+# Rebuild leaderboard.json from scores/*.jsonl whenever a machine pushes scores to this branch.
+# The engine code comes from main; this branch holds data only.
+
+on:
+  push:
+    branches: [leaderboard]
+    paths: ["scores/**", ".github/workflows/leaderboard.yml"]
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: leaderboard
+  cancel-in-progress: false
+
+jobs:
+  aggregate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: leaderboard
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: .engine
+      - name: Aggregate
+        env:
+          TEAM_CORE_DATA: ${{ github.workspace }}
+        run: |
+          git pull --ff-only origin leaderboard
+          python3 .engine/skills/team-core/scripts/kit.py aggregate
+          if git diff --quiet -- leaderboard.json; then echo "leaderboard unchanged"; exit 0; fi
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git add leaderboard.json
+          git commit -m "chore(leaderboard): aggregate scores"
+          git push origin HEAD:leaderboard
