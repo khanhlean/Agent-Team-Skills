@@ -1,0 +1,41 @@
+{
+  "name": "agent-team-skills",
+  "version": "0.1.0",
+  "description": "Daily engineering skills (diagnose, code review, spec, TDD, handoff, PR) plus a cross-vendor agent team (Claude, Codex, Antigravity) that checks each other's work, with blind scoring.",
+  "author": {
+    "name": "khanhlean",
+    "url": "https://github.com/khanhlean"
+  },
+  "homepage": "https://github.com/khanhlean/Agent-Team-Skills",
+  "repository": "https://github.com/khanhlean/Agent-Team-Skills",
+  "license": "MIT",
+  "keywords": [
+    "skills",
+    "agent-team",
+    "multi-agent",
+    "code-review",
+    "tdd",
+    "debugging",
+    "evals",
+    "odoo",
+    "devops"
+  ],
+  "skills": [
+    "./skills/code-review",
+    "./skills/diagnose",
+    "./skills/grilling",
+    "./skills/handoff",
+    "./skills/helpdesk",
+    "./skills/pr-description",
+    "./skills/tdd",
+    "./skills/team-ai",
+    "./skills/team-audit",
+    "./skills/team-code",
+    "./skills/team-core",
+    "./skills/team-data",
+    "./skills/team-doc",
+    "./skills/team-harness",
+    "./skills/team-ops",
+    "./skills/to-spec"
+  ]
+}

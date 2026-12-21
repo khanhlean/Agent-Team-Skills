@@ -9,7 +9,7 @@ This skill is the writing process. Roles, vendor choice, CLI calls and logging c
 
 ## Process rules specific to documents
 
-- **You write, workers critique.** The draft is in the user's voice (their Writing Voice or Work Guidelines notes, and the reader's profile note if the vault has one). A worker never writes the document.
+- **You write, workers critique.** The draft is in the user's voice (a writing-style or voice guide if the user keeps one, and the reader's profile note if the user keeps one). A worker never writes the document.
 - **Every number has a source** in `facts.md`. A gap is written "TO BE PROVIDED" and asked, never estimated to fill the page.
 - **Reader first.** The brief names the reader and what they must decide or do; the first lines of the document say it. Follow the frame the user set for that reader (e.g. board: Hook → Evidence → Business impact → Recommendation).
 - **Sending is the user's act.** Emailing, posting, presenting or sharing outside is never done by you or a worker without the user's explicit go (it is an L3 action in their rules).
@@ -18,7 +18,7 @@ This skill is the writing process. Roles, vendor choice, CLI calls and logging c
 ## Workspace
 
 - Task folder `docs/<project>/<doc>/` in the project's repo or a working folder: `brief.md`, `facts.md`, `draft.md`, `critique.md`, final file.
-- `--workdir` = the task folder. The final document is saved where the user keeps it (vault note, repo, or a doc they choose).
+- `--workdir` = the task folder. The final document is saved where the user keeps it (their notes, the repo, or a doc they choose).
 
 ## Report
 

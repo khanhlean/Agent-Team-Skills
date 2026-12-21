@@ -2,7 +2,7 @@
 
 **Run software, ops, data, AI and documentation work through a team of AI agents from different vendors that check each other's work, with your current agent as the lead.**
 
-Skills for [Claude Code](https://code.claude.com), [OpenAI Codex CLI](https://github.com/openai/codex) and Google Antigravity, written to the open [Agent Skills](https://agentskills.io) format. One agent leads and talks to you. The specialist roles (spec critic, test writer, coder, reviewer, security reviewer, auditor, red teamer…) run as **non-interactive CLI calls to a different vendor**, so no model ends up approving its own work.
+Daily engineering skills plus a cross-vendor agent team for [Claude Code](https://code.claude.com), [OpenAI Codex CLI](https://github.com/openai/codex) and Google Antigravity, written to the open [Agent Skills](https://agentskills.io) format. One agent leads and talks to you. The specialist roles (spec critic, test writer, coder, reviewer, security reviewer, auditor, red teamer…) run as **non-interactive CLI calls to a different vendor**, so no model ends up approving its own work.
 
 ```
 you ──► lead agent (e.g. Claude Code) ──► kit.py ──┬─► codex exec   (coder)
@@ -19,7 +19,51 @@ you ──► lead agent (e.g. Claude Code) ──► kit.py ──┬─► cod
 - **Deterministic orchestration.** Every worker call is a print/exec run with an exit code and a result file. Nothing scrapes a terminal or guesses whether a call is still running, and no worker commits.
 - **Zero dependencies.** The engine is one Python file that uses only the standard library.
 
+## Install
+
+**Claude Code** (2.1.275 or later). This installs the plugin, which updates itself:
+
+```
+/plugin install agent-team-skills --marketplace khanhlean/Agent-Team-Skills
+```
+
+On older versions, or from a terminal:
+
+```bash
+claude plugin marketplace add khanhlean/Agent-Team-Skills
+claude plugin install agent-team-skills@khanhlean
+```
+
+**Codex CLI, Antigravity, or a manual copy.** This copies the skills into every agent it finds on the machine:
+
+```bash
+git clone https://github.com/khanhlean/Agent-Team-Skills.git
+cd Agent-Team-Skills
+python3 install.py            # dry run: shows which agents were found and what will be copied
+python3 install.py --apply    # copy into ~/.claude/skills, ~/.codex/skills, ~/.gemini/config/skills
+```
+
+On Windows, use `python` instead of `python3`. To install only some skills: `python3 install.py --apply --only diagnose,code-review,tdd`.
+Choose one method per agent. If you install both the plugin and the copied skills, every skill appears twice.
+
+The agent team (`team-*`) needs at least one AI CLI on `PATH`, and works best with two or three; see [Compatibility](#compatibility). The daily skills need nothing extra.
+
 ## Skills
+
+### Daily: work with any single agent
+
+| Skill | Use it when |
+|---|---|
+| [`diagnose`](skills/diagnose/SKILL.md) | Something is broken, flaky or slow. Reproduce, hypothesise, isolate, prove the root cause, lock it with a regression test |
+| [`code-review`](skills/code-review/SKILL.md) | Review a diff, branch or PR against its spec and the repo's own conventions; findings come ranked and each one has a failure scenario |
+| [`to-spec`](skills/to-spec/SKILL.md) | Turn a vague request into a short spec with numbered, testable acceptance criteria |
+| [`grilling`](skills/grilling/SKILL.md) | Stress-test a plan: one question at a time, each with a recommended answer |
+| [`tdd`](skills/tdd/SKILL.md) | Build or fix test-first: red → green → refactor |
+| [`handoff`](skills/handoff/SKILL.md) | Stop now and let another session, agent or person continue without re-discovering anything |
+| [`pr-description`](skills/pr-description/SKILL.md) | Write a PR title and body from the real diff and test evidence |
+| [`helpdesk`](skills/helpdesk/SKILL.md) | Single-user IT support in plain language, using past fixes from your knowledge base |
+
+### Team: cross-vendor agent workflows
 
 | Skill | What it does | Gate |
 |---|---|---|
@@ -31,31 +75,18 @@ you ──► lead agent (e.g. Claude Code) ──► kit.py ──┬─► cod
 | [`team-doc`](skills/team-doc/SKILL.md) | Proposals, architecture docs, SOPs, handovers | Reader-view critique, sourced facts |
 | [`team-harness`](skills/team-harness/SKILL.md) | Measure and improve how reliably agents trigger skills and follow rules | Trigger-rate eval |
 | [`team-core`](skills/team-core/SKILL.md) | Shared engine: 20 roles, 7 workflows, 6 stacks, vendor routing, logging, blind scoring | — |
-| [`grilling`](skills/grilling/SKILL.md) | One question at a time, each with a recommended answer, until the plan has no open decisions | — |
-| [`tdd`](skills/tdd/SKILL.md) | Red → green → refactor, regression test first for bugs | — |
-| [`helpdesk`](skills/helpdesk/SKILL.md) | Single-user IT support in plain language (printer, account, Wi-Fi), escalates to `team-ops` | — |
 
 **Stacks** add framework knowledge to every role's prompt and are detected from the working directory: `odoo`, `linux`, `windows`, `sql`, `rag`, `agent`. To add one, drop in `stacks/<name>.json` and `stacks/<name>.md`; no code change is needed.
 
-## Quick start
-
-```bash
-git clone https://github.com/khanhlean/Agent-Team-Skills.git
-cd Agent-Team-Skills
-python3 install.py            # dry run: shows which agents were found and what will be copied
-python3 install.py --apply    # copy skills into ~/.claude/skills, ~/.codex/skills, ~/.gemini/config/skills
-```
-
-Use `python` instead of `python3` on Windows. To install only some skills, or only for one agent:
-`python3 install.py --apply --agent claude --only team-core,team-code,grilling,tdd`.
-
-Then, in Claude Code (or Codex / Antigravity):
+## Try it
 
 ```
-> Run this through the agent team: add rate limiting to the /login endpoint
+> diagnose: the nightly export job fails with "UnicodeDecodeError" since yesterday
+> review my branch against main
+> run this through the agent team: add rate limiting to the /login endpoint
 ```
 
-The lead loads `team-code` and runs `kit.py plan code --level M`. It shows you the steps, waits for your "ok", and then drives each one.
+The last one loads `team-code`. The lead shows you the plan from `kit.py plan code --level M` and waits for your "ok", then drives each step.
 
 Check the engine without calling any AI:
 
@@ -64,6 +95,18 @@ python3 skills/team-core/scripts/kit.py validate
 python3 skills/team-core/scripts/kit.py plan code --level L --lead claude
 python3 -m unittest discover -s skills/team-core/scripts
 ```
+
+### Configuration
+
+Most of it is optional. Put these in your `AGENTS.md`/`CLAUDE.md` or your environment:
+
+| Setting | Where | Default |
+|---|---|---|
+| Helpdesk knowledge base | A line `Helpdesk knowledge base: <folder, wiki or MCP notes path>` in `AGENTS.md`/`CLAUDE.md` | Asks once; offers `helpdesk-notes.md` |
+| Score history location | `TEAM_CORE_DATA=<dir>` | Inside the installed skill, which is overwritten on update |
+| Machine label for scores | `TEAM_CORE_MACHINE=<name>` (hashed before writing) | Hostname + MAC, hashed |
+| Per-task logs | `TEAM_CORE_STATE=<dir>` | `~/.team-core/state` |
+| CLI flags and models | `skills/team-core/vendors.json` | Models used at the last test |
 
 ## Compatibility
 
@@ -104,7 +147,7 @@ After a judged step, `kit.py score` appends one row to `data/scores/<machine>.js
 - weights halve every 60 days; a newer model of the same vendor marks older rows `stale`
 - a row is `confirmed` once it has 10 samples from at least 2 machines; self-judged rows are dropped
 
-When you install with `install.py`, the skill folder is overwritten on the next install. To keep score history, point the engine at a durable folder, for example your clone of this repo:
+Installed skills (plugin or `install.py`) are overwritten on update. To keep score history, point the engine at a durable folder, for example your clone of this repo:
 
 ```bash
 export TEAM_CORE_DATA=~/Agent-Team-Skills/skills/team-core/data

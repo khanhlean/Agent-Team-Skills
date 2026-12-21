@@ -13,7 +13,7 @@ This skill is the assessment process. Roles, vendor choice, CLI calls and loggin
 - **Focus** goes in `audit_scope.md`: `security` (default), `backup`, `access`, `health`, `license`, or several. The stack's `## auditor` notes list the read-only commands per focus.
 - **Backup is not done until a restore was tested.** If there is no evidence of a recent restore test, that is a finding, not a pass.
 - **Only you collect evidence** (SSH, RDP, consoles, read-only accounts). Redact passwords, tokens and personal data before writing evidence where the auditor reads.
-- **Company separation:** one audit per company; never put evidence of one company where another company's agent or vault branch can read it.
+- **Company separation:** one audit per company; never put evidence of one company where another company's agent or knowledge base can read it.
 
 ## Workspace
 
@@ -22,4 +22,4 @@ This skill is the assessment process. Roles, vendor choice, CLI calls and loggin
 
 ## Report
 
-Scope and focus, findings table (severity, evidence, Confirmed / Possible / False positive), what is in good shape, remediation plan (item, priority, suggested deadline, team-ops or team-code), next audit date, what was recorded (infrastructure note, AI Memory), and the `kit.py report` table.
+Scope and focus, findings table (severity, evidence, Confirmed / Possible / False positive), what is in good shape, remediation plan (item, priority, suggested deadline, team-ops or team-code), next audit date, what was recorded (infrastructure note, lessons learned), and the `kit.py report` table.

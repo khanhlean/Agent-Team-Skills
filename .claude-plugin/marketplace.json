@@ -1,0 +1,28 @@
+{
+  "name": "khanhlean",
+  "owner": {
+    "name": "khanhlean",
+    "url": "https://github.com/khanhlean"
+  },
+  "description": "Agent Team Skills: daily engineering skills and a cross-vendor AI agent team, as an installable plugin.",
+  "plugins": [
+    {
+      "name": "agent-team-skills",
+      "source": "./",
+      "version": "0.1.0",
+      "description": "Daily engineering skills (diagnose, code review, spec, TDD, handoff, PR) plus a cross-vendor agent team (Claude, Codex, Antigravity) that checks each other's work, with blind scoring.",
+      "category": "engineering",
+      "keywords": [
+        "skills",
+        "agent-team",
+        "multi-agent",
+        "code-review",
+        "tdd",
+        "debugging",
+        "evals",
+        "odoo",
+        "devops"
+      ]
+    }
+  ]
+}

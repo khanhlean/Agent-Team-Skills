@@ -28,4 +28,4 @@ This skill is the ops process. Roles, vendor choice, CLI calls and logging come 
 
 ## Report
 
-Mode, level, what changed (or root cause and fix), verify result with the real signal, review verdicts and what you did with each finding, rollback status, what was recorded (handoff, AI Memory, post-mortem), backlog items, and the `kit.py report` table (time and cost).
+Mode, level, what changed (or root cause and fix), verify result with the real signal, review verdicts and what you did with each finding, rollback status, what was recorded (handoff notes, lessons learned, post-mortem), backlog items, and the `kit.py report` table (time and cost).

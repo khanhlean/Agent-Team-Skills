@@ -1,6 +1,6 @@
 ---
 name: team-harness
-description: Use when AI agents do not use the skills or follow the rules the way they should and the fix must be proven with numbers - a skill is not triggered unless reminded, the wrong skill is picked, lessons are not written to the vault, a skill fails to load. Measures before and after through workflow harness (cases, baseline, harness_engineer diagnosis, approved change, re-measure). Triggers include "AI không tự dùng skill", "phải nhắc mới dùng", "skill không nạp", "đo tỷ lệ kích hoạt", "AI không ghi vault", "harness". Not for improving an AI product's answers (team-ai).
+description: Use when AI agents do not use the skills or follow the rules the way they should and the fix must be proven with numbers - a skill is not triggered unless reminded, the wrong skill is picked, lessons are not written to the knowledge base, a skill fails to load. Measures before and after through workflow harness (cases, baseline, harness_engineer diagnosis, approved change, re-measure). Triggers include "AI không tự dùng skill", "phải nhắc mới dùng", "skill không nạp", "đo tỷ lệ kích hoạt", "harness". Not for improving an AI product's answers (team-ai).
 ---
 
 # Team harness: workflow `harness`

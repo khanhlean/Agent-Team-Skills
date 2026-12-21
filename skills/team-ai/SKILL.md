@@ -32,4 +32,4 @@ An AI system's output is not deterministic and "works on my question" proves not
 
 ## Report
 
-Level, criteria, baseline vs new per category (dev and holdout, holdout first), red-team: got through / blocked, cost and latency per run, decision and why, what was recorded (ADR, handoff table, AI Memory), and the `kit.py report` table.
+Level, criteria, baseline vs new per category (dev and holdout, holdout first), red-team: got through / blocked, cost and latency per run, decision and why, what was recorded (ADR, handoff table, lessons learned), and the `kit.py report` table.
