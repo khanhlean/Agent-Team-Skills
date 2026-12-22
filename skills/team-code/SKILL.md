@@ -5,17 +5,22 @@ description: "Default process for any sizeable code change, run through a cross-
 
 # Team code: workflow `code`
 
-This skill is the coding process. Roles, vendor choice, CLI calls and logging come from the **team-core** skill (sibling folder `../team-core/`): read its `SKILL.md` first and follow it. Steps, levels and conditions are in `../team-core/workflows/code.json`; show them with `kit.py plan code --level <S|M|L> --lead <you>`.
+This skill is the coding process. Roles, vendor choice, CLI calls and logging come from the **team-core** skill (sibling folder `../team-core/`): read its `SKILL.md` first and follow it. Steps, levels and conditions are in `../team-core/workflows/code.json`; show them with `kit.py plan code --level <XS|S|M|L|XL> --lead <you>`.
 
 Why non-interactive: a print/exec call ends with an exit code and a result file, so there is no screen-scraping or status guessing. Nothing is committed by any agent.
 
 ## Process rules specific to coding
 
 - When you start this workflow without being asked, say so in one line (level and why) so the user can stop it. Pick the level from `code.json`; if the task turns out to be a small direct edit, leave the workflow and just do it.
-- Business decisions always belong to the user. The `grill` step uses the `grilling` skill: one question at a time, each with a recommended answer. The approved `spec.md` is the only gate; after it, phase B (tests -> code -> review) runs without stops, except a business question the spec does not answer or the engine's stop (exit 1).
-- If an S task turns out to need a business decision, move it to M.
+- Business decisions always belong to the user. The `grill` step uses the `grilling` skill: one question at a time, each with a recommended answer. The approved `spec.md` is the only gate; after it, phase B (tests -> code -> review) runs without stops, except a business question the spec does not answer or the engine's stop (exit 1, or 11 at the rework limit).
+- **Size:** when unsure between two sizes, take the smaller one, except that money, permissions, multi-company or existing data always means L or above. If a risk or a business question shows up on the way, move up: run only the steps the new size adds, keep what is done. The approval gate exists from M up; in XS and S, one "ok" on the plan (S: with its short spec) is enough.
+- **Rework rounds** cost as much as the first round, so keep them few and small. The engine allows 1 for XS, S and M, and 2 for L and XL (`rework` in `code.json`); after that `kit.py run` exits 11.
+  - Wait for the full suite, the review and the security review (when it runs), then fix everything in one round. Only blocker and major findings or red tests start a round; put minor ones in the report.
+  - The coder adds a regression test for each finding; do not call the test writer again, unless a test itself is wrong.
+  - The second review gets the findings and the diff since the first review, not the whole change. Repeat the security review only if it had a finding or the fix touches what it covers.
+  - Limit reached: if what is left is small (about 30 lines), its cause is known and it does not touch money, permissions, multi-company or existing data, fix it yourself, record it with `kit.py log ... --step code`, and have another vendor review that diff. Otherwise stop and ask the user: fix the spec, split the task, or one more round. Use `--approved` on the code step only after they agree to that round.
 - Tiny UI tweaks (a label, a colour, spacing) do not need this workflow: do them directly. UI-heavy work (several screens, a new layout): run `coder` with `--vendor agy --reason "multi-screen UI"`; this is an assumption to check against `kit.py report` data, and agy has no permission flags, so review its diff closely.
-- TDD at every level: a failing test exists before the fix. In S the coder writes the regression test first and records its red output; the reviewer checks it. Test-only tasks (covering existing code) expect green.
+- TDD at every level: a failing test exists before the fix. In XS and S the coder writes the test first and records its red output; the reviewer checks it. Test-only tasks (covering existing code) expect green.
 - Tests already written by QA (a commit to cherry-pick): they are the gate. Cherry-pick them into the worktree, confirm they are red, log the `tests` step as skipped with that reason.
 
 ## Workspace
@@ -32,7 +37,7 @@ Why non-interactive: a print/exec call ends with an exit code and a result file,
 - In the worktree `git add -A <paths>` (workers create files at any step), then `git diff --cached --binary <base>` -> in the main checkout `git apply --check` -> `git apply`; confirm with `diff -rq` between the two module folders, run the test command there, `git add` the changed paths. Do not commit unless the user says so.
 - Once the main checkout is green, remove the worktree, its branch and the per-task conf (`git worktree remove --force`, `git branch -D`, `rm`).
 - Close the item in the module's PLAN/README if the repo uses them.
-- Report: level, `kit.py report` table (step, vendor, reason, time, cost), totals, test result, review and security verdicts with findings, what is staged, what is left. The user wants time and cost at the end of every run.
+- Report: level, the `kit.py report` output unchanged (tokens, time and cost per run), test result, review and security verdicts with findings, what is staged, what is left. The user wants time and cost at the end of every run.
 
 ## Limits (known, 2026-12-18)
 

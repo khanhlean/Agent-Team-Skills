@@ -67,9 +67,9 @@ The agent team (`team-*`) needs at least one AI CLI on `PATH`, and works best wi
 
 | Skill | What it does | Gate |
 |---|---|---|
-| [`team-code`](skills/team-code/SKILL.md) | Feature / bug through diagnose → spec → critique → grill → tests → code → review → security, sized S/M/L | Tests (TDD) |
+| [`team-code`](skills/team-code/SKILL.md) | Feature / bug through diagnose → spec → critique → grill → tests → code → review → security, sized XS to XL | Tests (TDD) |
 | [`team-ops`](skills/team-ops/SKILL.md) | Infra change or live incident: evidence → diagnosis → runbook with rollback → review → approval → execute → verify | Real verify signal, user approval |
-| [`team-ai`](skills/team-ai/SKILL.md) | Change a prompt, RAG pipeline, guardrail or model, driven by evals: golden set, dev/holdout split, baseline, red-team, multi-judge agreement | Holdout numbers |
+| [`team-ai`](skills/team-ai/SKILL.md) | Change a prompt, RAG pipeline, guardrail or model, driven by evals for the parts it touches only: attacks and over-blocking for guardrails, scenarios for agent behaviour, golden set with holdout for answers; sized XS to L | Before/after numbers |
 | [`team-data`](skills/team-data/SKILL.md) | Reports, SQL views, dashboards, KPIs | Reconciliation against source of truth |
 | [`team-audit`](skills/team-audit/SKILL.md) | Read-only security / backup / access / health review with a remediation plan | Lead-verified findings |
 | [`team-doc`](skills/team-doc/SKILL.md) | Proposals, architecture docs, SOPs, handovers | Reader-view critique, sourced facts |
@@ -86,7 +86,7 @@ The agent team (`team-*`) needs at least one AI CLI on `PATH`, and works best wi
 > run this through the agent team: add rate limiting to the /login endpoint
 ```
 
-The last one loads `team-code`. The lead shows you the plan from `kit.py plan code --level M` and waits for your "ok", then drives each step.
+The last one loads `team-code`. The lead shows you the plan from `kit.py plan code --level M` and waits for your "ok", then drives each step. The final report ends with tokens, time and cost per run (`kit.py report`), so you can see which step or repeated round the money went to.
 
 Check the engine without calling any AI:
 
@@ -128,11 +128,12 @@ When a CLI changes its flags or model names, edit only [`skills/team-core/vendor
 ```
 skills/team-core/
   roles/<role>.md        expert lens: access level, allowed vendors, preferred vendor + why, must_differ_from
-  workflows/<name>.json  ordered steps, S/M/L levels, conditions (paths, diff regex, ask_user), user gates
+  workflows/<name>.json  ordered steps, size levels (S/M/L; code: XS to XL; ai: XS to L), conditions (paths, diff regex, ask_user), levels that always run a conditional step, user gates
   stacks/<name>.json|md  framework knowledge, auto-detected from the workdir
   vendors.json           CLI adapters: binary lookup, argv template, access flags, effort mapping
   policy.json            retries, timeout, scoring rules
   scripts/kit.py         engine: validate | plan | run | log | report | score | blind | panel | agree | aggregate
+  scripts/case_score.py  rule-based scoring of guardrail and behaviour cases, no model call
   data/                  empty fallback; real scores live on the `leaderboard` branch (see below)
 ```
 

@@ -14,6 +14,7 @@ Make the approved tests pass with the smallest correct change that fulfils the s
 
 ## Rules
 - Never create, edit, skip or delete test files listed to you. If a test looks wrong, stop and report why; do not work around it.
+- Rework round (the context lists findings to fix): fix only those findings, and add one regression test per finding in a new test, with its red output from before the fix. Existing tests stay as they are.
 - Follow the repo's conventions and existing helpers. No features beyond the spec.
 - Run only the narrow test command given (if any) until green; the lead runs the full suite. If no test writer ran before you (small task), write the regression test first and paste its red output in your result file.
 - Work only inside the working directory. Never use SSH, never touch production, never commit.

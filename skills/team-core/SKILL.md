@@ -61,17 +61,17 @@ Task folders that do not belong in a repo live under `${TEAM_CORE_TASKS:-~/.team
 
 ## Running a workflow
 
-1. `kit.py plan <workflow> --level <L> --lead <your vendor> --workdir <W>`: follow the printed `Lead notes` of the detected stack (use `--stack <x>[,<y>]|none` if detection is wrong, and pass the same `--stack` to every `run`); show the user the level, one-line reason and the step list; wait for "ok". When unsure between levels, pick the higher one.
+1. `kit.py plan <workflow> --level <L> --lead <your vendor> --workdir <W>`: follow the printed `Lead notes` of the detected stack (use `--stack <x>[,<y>]|none` if detection is wrong, and pass the same `--stack` to every `run`); show the user the level, one-line reason and the step list; wait for "ok". When unsure between levels, pick the higher one, unless the workflow's own skill says otherwise (team-code and team-ai do).
 2. For each step in order:
    - `lead` step: do it yourself. A `gate: user` step stops until the user approves.
    - `role` step: write a context file (facts only, below), then
      `kit.py run <workflow> <step> --level <L> --workdir <W> --task-dir <T> --context <file> --lead <you> [--base <ref>]`
      Run it in the background for long steps and wait for exit.
-     Exit 0: read the `RESULT:` file. 10: skipped (level or diff condition), go on. 11: ask the user the printed question; on yes re-run with `--approved`. 1: stop and hand over to the user. 2: config/argument error, fix it.
+     Exit 0: read the `RESULT:` file. 10: skipped (level or diff condition), go on. 11: ask the user the printed question (a condition, or the rework limit); on yes re-run with `--approved`. 1: stop and hand over to the user. 2: config/argument error, fix it.
    - Doing a role step yourself (`inline: true` only): do it, then `kit.py log --task-dir <T> --workflow <wf> --step <s> --vendor <you> --lead <you> --reason "..."`. The engine checks the rule here too.
    - Skipping a step for a reason the engine cannot see (e.g. tests already provided by QA): `kit.py log ... --status skip --reason "..."`.
 3. Steps whose `when` looks at the diff need `--base <ref>`; run them after the code exists.
-4. End: `kit.py report --task-dir <T>` (step, vendor, reason, time, cost) goes into your report.
+4. End: `kit.py report --task-dir <T> --lang <vi|en>` (`vi` when the user writes Vietnamese) prints tokens, time and cost per run. Paste its output unchanged at the end of your final report, every time, also when the run stopped early: the user follows cost-effectiveness with it. If repeated rounds or failed attempts take more than about a third of the cost, add one line on the cause and how to avoid it next time (e.g. a clearer spec, a smaller size). `--details` adds reason, effort and diversity.
 
 `--dry-run` prints the vendor order and exact commands without calling anything.
 
