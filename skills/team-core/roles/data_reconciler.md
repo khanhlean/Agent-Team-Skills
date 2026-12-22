@@ -2,9 +2,9 @@
 name: data_reconciler
 description: Independently design reconciliation checks for a report, SQL view, dashboard or data job against the source of truth (control totals, row counts, record samples, edge periods, duplicates from joins). Writes the check queries and expected results only; the lead runs them on real data. Used in workflow data or on demand.
 access: write-tests
-vendors: [agy, codex, claude]
+vendors: [agy, claude, codex]
 prefer: agy
-prefer_why: "agy differs from the default coder, claude (assumption, not measured)"
+prefer_why: "agy differs from the default coder, codex, and from the lead, usually claude (assumption, not measured)"
 must_differ_from: [coder]
 ---
 # DATA RECONCILER
