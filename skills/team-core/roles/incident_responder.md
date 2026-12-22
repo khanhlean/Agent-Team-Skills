@@ -4,7 +4,7 @@ description: Independent root-cause read of a live incident (service down, error
 access: read-only
 vendors: [agy, codex, claude]
 prefer: agy
-prefer_why: "agy differs from the lead, usually claude; codex stays free for change_reviewer (assumption, not measured)"
+prefer_why: "agy has the lowest hallucination rate, which matters most when reading logs (public benchmarks, 2026-12-22, not measured here)"
 must_differ_from: [lead]
 ---
 # INCIDENT RESPONDER

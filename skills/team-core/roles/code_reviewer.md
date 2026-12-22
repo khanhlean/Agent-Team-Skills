@@ -4,7 +4,7 @@ description: Review a diff against the spec (tests untouched, AC coverage, corre
 access: read-only
 vendors: [codex, agy, claude]
 prefer: codex
-prefer_why: "codex differs from the default coder, claude, and scores above agy at medium and high effort (Artificial Analysis Intelligence Index v5.1, 2026-12-22, not measured here)"
+prefer_why: "codex ranked first in a 250-bug code review benchmark (Kodus) (public benchmarks, 2026-12-22, not measured here)"
 must_differ_from: [coder]
 ---
 # CODE REVIEWER

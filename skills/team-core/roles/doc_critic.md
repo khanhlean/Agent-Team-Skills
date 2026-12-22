@@ -4,7 +4,7 @@ description: Critique a document draft from its intended reader's point of view 
 access: read-only
 vendors: [agy, codex, claude]
 prefer: agy
-prefer_why: "agy gives a different reading from the lead, usually claude, who wrote the draft (assumption, not measured)"
+prefer_why: "agy has the lowest hallucination rate and differs from the lead, usually claude (public benchmarks, 2026-12-22, not measured here)"
 must_differ_from: [lead]
 ---
 # DOC CRITIC

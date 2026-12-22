@@ -4,7 +4,7 @@ description: Security review of a change or module (access rights, row-level rul
 access: read-only
 vendors: [agy, codex, claude]
 prefer: agy
-prefer_why: "agy is a third vendor, different from the default coder, claude, and code_reviewer, codex (assumption, not measured)"
+prefer_why: "agy leads CWE-Bench in its maker's own table; claude and codex safety filters can block legitimate security work (public benchmarks, 2026-12-22, not measured here)"
 must_differ_from: [coder]
 ---
 # SECURITY REVIEWER

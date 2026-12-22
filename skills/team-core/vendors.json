@@ -9,7 +9,7 @@
       "write-code": ["--permission-mode", "acceptEdits", "--allowedTools", "Read,Grep,Glob,Edit,Write,Bash"]
     },
     "access_note": "Restricted by --allowedTools (hard limit). read-only still allows Write so the worker can write its result file.",
-    "effort": {"low": {"effort": "low"}, "medium": {"effort": "medium"}, "high": {"effort": "high"}},
+    "effort": {"low": {"effort": "low"}, "medium": {"effort": "low"}, "high": {"effort": "high"}},
     "cost_json_field": "total_cost_usd"
   },
   "codex": {

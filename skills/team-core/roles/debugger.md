@@ -4,7 +4,7 @@ description: Find the root cause of a bug whose cause is unknown and pin it with
 access: write-tests
 vendors: [claude, codex, agy]
 prefer: claude
-prefer_why: "same reason as coder; the fix is reviewed by another vendor (Artificial Analysis Intelligence Index v5.1, 2026-12-22, not measured here)"
+prefer_why: "same coding scores as coder; no debugging benchmark exists yet (public benchmarks, 2026-12-22, not measured here)"
 inline: true
 ---
 # DEBUGGER

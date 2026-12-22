@@ -2,9 +2,9 @@
 name: test_writer
 description: Write failing automated tests from an approved spec, one or more per AC; never touches production code.
 access: write-tests
-vendors: [agy, codex, claude]
-prefer: agy
-prefer_why: "agy differs from the default coder, claude, so tests do not follow the coder's assumptions (assumption, not measured)"
+vendors: [codex, agy, claude]
+prefer: codex
+prefer_why: "codex differs from the default coder, claude, and codes better than agy at medium effort; no current test-writing benchmark (public benchmarks, 2026-12-22, not measured here)"
 ---
 # TEST WRITER
 

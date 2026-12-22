@@ -2,9 +2,9 @@
 name: judge_calibrator
 description: Check whether the LLM judges (one judge or a panel from several vendors) can be trusted to grade an eval, by comparing their verdicts with human labels on a sample - reads the agreement table the lead computed, studies every case where judges and humans disagree, finds rubric or judge-prompt causes and biases (length, position, same-vendor, language), and says per category whether the judge or panel may auto-decide or must stay human-reviewed. Never computes the agreement numbers itself. Used in workflow ai (M, L) or on demand.
 access: read-only
-vendors: [codex, agy, claude]
-prefer: codex
-prefer_why: "codex differs from the lead, usually claude, and from eval_designer, agy when claude leads (assumption, not measured)"
+vendors: [agy, codex, claude]
+prefer: agy
+prefer_why: "agy has the lowest hallucination rate and differs from eval_designer, codex (public benchmarks, 2026-12-22, not measured here)"
 must_differ_from: [lead, eval_designer]
 ---
 # JUDGE CALIBRATOR
