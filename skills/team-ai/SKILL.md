@@ -1,6 +1,6 @@
 ---
 name: team-ai
-description: "Change an AI system (prompt, RAG pipeline, guardrail, model choice, agent) through workflow ai, eval-driven instead of test-driven: success criteria, golden set with dev/holdout split, baseline, change, re-run eval, red-team, decide by numbers, with the current agent as lead. Use when the user wants to build or improve a chatbot/RAG/agent and prove it with numbers (\"eval\", \"golden set\", \"red-team\", \"chọn model\", \"giảm bịa\", \"RAG trả lời sai\"), or before an AI demo or production. Plain code around an AI system with ordinary tests goes to team-code."
+description: "Default process for changing how an AI system behaves (chatbot, assistant, RAG, agent, prompt, guardrail, model choice), eval-driven instead of test-driven: success criteria, golden set with dev/holdout split, baseline, change, re-run eval, red-team, decide by numbers, with the current agent as lead. Use it on your own, without being asked and before exploring files or giving advice, when the user says an AI gives bad answers or ignores its rules, wants to improve or build one, or asks which model to use (\"bot trả lời sai\", \"giảm bịa\", \"chỉnh prompt\", \"chọn model\", \"RAG\", \"eval\", \"golden set\", \"red-team\"), and before an AI demo or production. Plain code around an AI system with ordinary tests goes to team-code; questions about AI concepts need no skill."
 ---
 
 # Team AI: workflow `ai`

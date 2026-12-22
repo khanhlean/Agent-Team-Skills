@@ -2,6 +2,15 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); the plugin version in `.claude-plugin/` must match the top entry.
 
+## [0.3.1] - 2026-12-22
+
+### Changed
+- `team-code` starts on its own for new features, business-logic changes and multi-file work, instead of only when the user names the agent team; small view, wording and one-line edits stay direct. It announces the level and reason in one line when it starts unasked.
+- `team-ai` starts on its own when the user reports bad AI answers, wants to improve an AI system or asks which model to use.
+
+### Added
+- Trigger cases for sizeable features and for small edits that must not start a workflow.
+
 ## [0.3.0] - 2026-12-22
 
 ### Changed
