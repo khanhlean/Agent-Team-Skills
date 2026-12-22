@@ -67,7 +67,7 @@ Task folders that do not belong in a repo live under `${TEAM_CORE_TASKS:-~/.team
    - `role` step: write a context file (facts only, below), then
      `kit.py run <workflow> <step> --level <L> --workdir <W> --task-dir <T> --context <file> --lead <you> [--base <ref>]`
      Run it in the background for long steps and wait for exit.
-     Exit 0: read the `RESULT:` file. 10: skipped (level or diff condition), go on. 11: ask the user the printed question; on yes re-run with `--approved`. 1: stop and hand over to the user. 2: config/argument error, fix it.
+     Exit 0: read the `RESULT:` file. 10: skipped (level or diff condition), go on. 11: ask the user the printed question (a condition, or the rework limit); on yes re-run with `--approved`. 1: stop and hand over to the user. 2: config/argument error, fix it.
    - Doing a role step yourself (`inline: true` only): do it, then `kit.py log --task-dir <T> --workflow <wf> --step <s> --vendor <you> --lead <you> --reason "..."`. The engine checks the rule here too.
    - Skipping a step for a reason the engine cannot see (e.g. tests already provided by QA): `kit.py log ... --status skip --reason "..."`.
 3. Steps whose `when` looks at the diff need `--base <ref>`; run them after the code exists.

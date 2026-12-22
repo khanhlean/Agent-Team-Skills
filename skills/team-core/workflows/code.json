@@ -9,6 +9,7 @@
     "XL": "Several modules, a migration, or a new architecture."
   },
   "effort": {"XS": "low", "S": "low", "M": "medium", "L": "high", "XL": "high"},
+  "rework": {"step": "code", "max": {"XS": 1, "S": 1, "M": 1, "L": 2, "XL": 2}},
   "steps": [
     {"id": "diagnose", "role": "debugger", "output": "diagnosis.md",
      "when": {"ask_user": "The bug's cause is unclear: let the debugger find the root cause and write a reproducing test before the spec?"}},
@@ -19,7 +20,7 @@
     {"id": "tests", "role": "test_writer", "output": "tests_report.md", "levels": ["M", "L", "XL"]},
     {"id": "red", "lead": "Run the tests in the worktree and confirm the new tests FAIL for the right reason (missing behaviour, not an import/syntax error).", "levels": ["M", "L", "XL"]},
     {"id": "code", "role": "coder", "output": "code_report.md"},
-    {"id": "green", "lead": "Run the full test command in the worktree. If red, go back to the code step (up to the policy limit)."},
+    {"id": "green", "lead": "Run the full test command in the worktree. If red, fix it in a rework round (rules and limit in the team-code skill)."},
     {"id": "review", "role": "code_reviewer", "output": "review.md"},
     {"id": "security", "role": "security_reviewer", "output": "security_review.md", "always_levels": ["L", "XL"],
      "when": {

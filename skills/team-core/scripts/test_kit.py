@@ -187,6 +187,14 @@ class Validate(unittest.TestCase):
             self.assertEqual(steps[i]["levels"], ["M", "L"])
         self.assertLess(ids("S").index("red_team"), ids("S").index("baseline"))  # attacks exist before the first run
 
+    def test_rework_config(self):
+        cfg = kit.load()
+        self.assertEqual(cfg["workflows"]["code"]["rework"], {"step": "code", "max": {"XS": 1, "S": 1, "M": 1, "L": 2, "XL": 2}})
+        for bad in ({"step": "ghost", "max": cfg["workflows"]["code"]["rework"]["max"]}, {"step": "code", "max": {"S": 1}},
+                    {"step": "code", "max": {"XS": 1, "S": 1, "M": 1, "L": 2, "XL": -1}}):
+            cfg["workflows"]["code"]["rework"] = bad
+            self.assertTrue(any("rework" in e for e in kit.validate(cfg)), bad)
+
     def test_effort_above_cap_is_rejected(self):
         cfg = kit.load()
         self.assertEqual(kit.validate(cfg), [])
@@ -404,6 +412,32 @@ class EndToEnd(unittest.TestCase):
         plan = ["--kit", str(self.kit), "plan", "wf", "--workdir", str(self.work), "--level"]
         self.assertNotIn("*security/*", run_cli(*(plan + ["L"]))[1])
         self.assertIn("*security/*", run_cli(*(plan + ["S"]))[1])
+
+    def limit_rework(self, **limits):
+        p = self.kit / "workflows" / "wf.json"
+        p.write_text(json.dumps(dict(json.loads(p.read_text()), rework={"step": "write", "max": limits})), encoding="utf-8")
+
+    def test_rework_limit_stops_until_the_user_agrees(self):
+        self.limit_rework(S=0, L=1)
+        for _ in range(2):  # first round + one rework round
+            self.assertEqual(self.run_step("write")[0], 0)
+        before = len(kit.read_log(self.task))
+        rc, out = self.run_step("write")
+        self.assertEqual(rc, kit.EXIT_ASK, out)
+        self.assertIn("rework limit", out)
+        self.assertEqual(self.run_step("write", "--dry-run")[0], kit.EXIT_ASK)
+        self.assertEqual(len(kit.read_log(self.task)), before)  # nothing was called or logged
+        self.assertEqual(self.run_step("ask", "--approved")[0], 0)  # other steps are not limited
+        self.assertEqual(self.run_step("write", "--approved")[0], 0)
+        self.assertTrue(kit.read_log(self.task)[-1]["extra_round"])
+        self.assertFalse(any(e.get("extra_round") for e in kit.read_log(self.task)[:before]))
+
+    def test_rework_limit_follows_the_size_and_ignores_failed_calls(self):
+        self.limit_rework(S=0, L=1)
+        self.assertEqual(self.run_step("write")[0], 0)  # logs one failed call (bad) and one ok (good)
+        small = ["--kit", str(self.kit), "run", "wf", "write", "--level", "S"] + self.common[2:]
+        self.assertEqual(run_cli(*small)[0], kit.EXIT_ASK)
+        self.assertEqual(self.run_step("write")[0], 0)  # moved up to L: one more round is allowed
 
     def test_single_role_without_workflow(self):
         rc, out = run_cli("--kit", str(self.kit), "run", "--role", "asker", "--effort", "high",

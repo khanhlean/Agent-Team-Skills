@@ -2,6 +2,15 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); the plugin version in `.claude-plugin/` must match the top entry.
 
+## [0.6.0] - 2026-12-22
+
+### Added
+- Limit on rework rounds in `team-code`: 1 for XS, S and M, 2 for L and XL. Past the limit the engine stops and asks; the lead may only finish small, low-risk leftovers itself. Before this, only failed CLI calls were limited.
+- `rework` on a workflow (step and maximum per level).
+
+### Changed
+- A rework round fixes all findings at once, the coder writes its regression tests, and the second review covers only the new diff.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

@@ -213,6 +213,14 @@ def validate(cfg):
                     errs.append(ws + "invalid diff_regex %r: %s" % (rx, e))
         if not ids:
             errs.append(w + "no steps")
+        rework = wf.get("rework")
+        if rework is not None:
+            roles_of = {s.get("id"): s.get("role") for s in wf.get("steps") or []}
+            if not roles_of.get(rework.get("step")):
+                errs.append(w + "rework.step must be a role step")
+            top = rework.get("max") or {}
+            if set(top) != set(levels) or not all(isinstance(n, int) and n >= 0 for n in top.values()):
+                errs.append(w + "rework.max needs an integer >= 0 for every level")
     for sname, s in cfg.get("stacks", {}).items():
         w = "stack %s: " % sname
         if s.get("name") != sname:
@@ -1072,6 +1080,16 @@ def cmd_run(a, cfg):
             task.mkdir(parents=True, exist_ok=True)
             append_log(task, status="skip", vendor=None, reason="condition not met", **base)
         return EXIT_SKIP
+    rework = wf.get("rework") or {}
+    if rework.get("step") == step["id"]:
+        done, top = sum(e.get("step") == step["id"] and e.get("status") == "ok" for e in read_log(task)), rework["max"][a.level]
+        if done > top:
+            if not a.approved:
+                print("ASK: rework limit reached: step %s already ran %d times (level %s allows %d rework round(s)). Stop, tell the "
+                      "user what is still open and the likely cause, and ask: fix the spec, split the task, or one more round "
+                      "(if the user agrees, rerun with --approved)" % (step["id"], done, a.level, top))
+                return EXIT_ASK
+            base["extra_round"] = True
     if a.vendor and not a.reason:
         raise KitError("--vendor requires --reason")
     role = cfg["roles"][step["role"]]
