@@ -2,9 +2,9 @@
 name: code_reviewer
 description: Review a diff against the spec (tests untouched, AC coverage, correctness, performance, deploy files). Use after code is green.
 access: read-only
-vendors: [claude, agy, codex]
-prefer: claude
-prefer_why: "claude reviews thoroughly and differs from the default coder, codex (assumption, not measured)"
+vendors: [codex, agy, claude]
+prefer: codex
+prefer_why: "codex differs from the default coder, claude, and scores above agy at medium and high effort (Artificial Analysis Intelligence Index v5.1, 2026-12-22, not measured here)"
 must_differ_from: [coder]
 ---
 # CODE REVIEWER

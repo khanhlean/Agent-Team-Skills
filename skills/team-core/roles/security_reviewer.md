@@ -2,9 +2,9 @@
 name: security_reviewer
 description: Security review of a change or module (access rights, row-level rules, privilege bypass, entry points, injection, secrets, tenant/company leaks). Use when a diff touches these, or for an audit.
 access: read-only
-vendors: [agy, claude, codex]
+vendors: [agy, codex, claude]
 prefer: agy
-prefer_why: "agy is a third vendor, different from both the coder and the lead (assumption, not measured)"
+prefer_why: "agy is a third vendor, different from the default coder, claude, and code_reviewer, codex (assumption, not measured)"
 must_differ_from: [coder]
 ---
 # SECURITY REVIEWER

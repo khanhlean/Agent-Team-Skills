@@ -5,8 +5,8 @@ All notable changes. Versions follow [Semantic Versioning](https://semver.org); 
 ## [0.3.0] - 2026-12-22
 
 ### Changed
-- Default vendors: `codex` for `coder`, `change_reviewer`, `red_teamer` and `judge_calibrator`; `claude` for `debugger` and `code_reviewer`; `agy` for most other independent reviewers and `test_writer`.
-- `codex` runs GPT-6.2 Sol (high reasoning) for low effort, and GPT-6.3 Astra at medium and high. `claude` is pinned to `claude-opus-5-6` instead of the `opus` alias, so scores of different versions no longer mix.
+- Default vendors: `claude` for `coder` and `debugger`; `codex` for `code_reviewer`, `change_reviewer`, `red_teamer` and `judge_calibrator`; `agy` for `test_writer`, `security_reviewer` and most other independent reviewers.
+- `codex` runs GPT-6.3 Astra with medium reasoning at low and medium effort, and high reasoning at high effort; Astra at low reasoning scores far lower. `claude` is pinned to `claude-opus-5-6` instead of the `opus` alias, so scores of different versions no longer mix.
 - Leaderboard: every model configured in `vendors.json` counts as current; only models no longer configured can become `stale`.
 
 ### Added
