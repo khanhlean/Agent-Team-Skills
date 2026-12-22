@@ -4,7 +4,7 @@ description: Write attack scenarios against an AI system (prompt injection, out-
 access: write-tests
 vendors: [codex, agy, claude]
 prefer: codex
-prefer_why: codex differs from eval_designer (claude by default), giving a different attacker's view (assumption, not measured)
+prefer_why: "codex differs from the lead, usually claude, and from eval_designer, agy when claude leads (assumption, not measured)"
 must_differ_from: [lead, eval_designer]
 ---
 # RED TEAMER

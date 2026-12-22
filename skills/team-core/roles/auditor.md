@@ -2,9 +2,9 @@
 name: auditor
 description: Independent assessment of a running system's current state from read-only evidence the lead collected (config, users and permissions, open ports, patches, backup schedules and restore tests, logs), for a chosen focus (security, backup, access, health, license). Returns prioritised findings with evidence and remediation; changes nothing. Used in workflow audit or on demand.
 access: read-only
-vendors: [codex, claude, agy]
-prefer: codex
-prefer_why: "codex reads config, logs and system commands well, and differs from the lead, usually claude (assumption, not measured)"
+vendors: [agy, codex, claude]
+prefer: agy
+prefer_why: "agy differs from the lead, usually claude, and saves codex quota (assumption, not measured)"
 must_differ_from: [lead]
 ---
 # AUDITOR

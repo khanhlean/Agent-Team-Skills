@@ -2,9 +2,9 @@
 name: harness_engineer
 description: Diagnose why AI agents do not follow the harness (skills not triggered, wrong skill chosen, rules such as recording lessons ignored) from measured results and transcripts, and propose changes ranked by how reliably they enforce the behaviour - deterministic hooks and checks first, then skill descriptions, then instruction wording. Proposes only; changes nothing. Used in workflow harness or on demand.
 access: read-only
-vendors: [codex, claude, agy]
-prefer: codex
-prefer_why: codex reads skills and CLAUDE.md written for claude with fresh eyes, less biased toward its own writing style (assumption, not measured)
+vendors: [agy, codex, claude]
+prefer: agy
+prefer_why: "agy reads skills and CLAUDE.md written for claude with fresh eyes (assumption, not measured)"
 must_differ_from: [lead]
 ---
 # HARNESS ENGINEER

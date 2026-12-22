@@ -2,9 +2,9 @@
 name: eval_designer
 description: Design the evaluation for an AI system (RAG, chatbot, agent, guardrail): golden question set with expected answers and sources, categories, scoring method per category (exact, rubric, LLM judge, human), dev/holdout split and pass thresholds. Writes the dataset files only; never touches the system. Used in workflow ai (M, L) or on demand.
 access: write-tests
-vendors: [claude, codex, agy]
+vendors: [claude, agy, codex]
 prefer: claude
-prefer_why: "claude writes careful questions and rubrics, including in non-English languages (assumption, not measured)"
+prefer_why: "claude writes careful questions and rubrics; when claude leads, agy takes over so codex stays free for red_teamer and judge_calibrator (assumption, not measured)"
 must_differ_from: [lead]
 ---
 # EVAL DESIGNER

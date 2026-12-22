@@ -3,6 +3,8 @@
   "max_failures_per_step": 2,
   "timeout_minutes": 60,
   "same_vendor_fallback": true,
+  "_note_effort": "Quota guard: kit.py validate fails if any vendor command or effort value uses one of these reasoning levels.",
+  "blocked_effort_words": ["xhigh", "max", "ultra", "persistent"],
   "_note_scoring": "Shared scoring: kit.py score writes data/scores/<machine>.jsonl (no task content); CI runs kit.py aggregate to produce data/leaderboard.json. Score = weight_outcome*outcome(pass=1) + (1-weight_outcome)*judge (criteria 1-5, normalised to 0-1), x5. Weights decay with half_life_days counted from the newest row. confirmed once min_samples and min_machines are met. blind_terms: roles with must_differ_from reject context that mentions a vendor/model name.",
   "scoring": {
     "criteria": [

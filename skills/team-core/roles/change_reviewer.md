@@ -4,7 +4,7 @@ description: Go/no-go review of an ops or infra change runbook (or incident fix)
 access: read-only
 vendors: [codex, agy, claude]
 prefer: codex
-prefer_why: "codex reads commands and config well and differs from the lead, usually claude; if an incident already used codex as incident_responder, fall back to agy (assumption, not measured)"
+prefer_why: "codex differs from both the lead, usually claude, and the default incident_responder, agy (assumption, not measured)"
 must_differ_from: [lead, incident_responder]
 ---
 # CHANGE REVIEWER

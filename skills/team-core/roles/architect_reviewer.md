@@ -2,9 +2,9 @@
 name: architect_reviewer
 description: Review a draft spec's design fit with the existing system (module boundaries, data model, migration, integration, scale) before tests are written.
 access: read-only
-vendors: [codex, agy, claude]
-prefer: codex
-prefer_why: "codex reads code in depth and differs from the lead, usually claude (assumption, not measured)"
+vendors: [agy, codex, claude]
+prefer: agy
+prefer_why: "agy differs from the lead, usually claude, and saves codex quota (assumption, not measured)"
 must_differ_from: [lead]
 ---
 # ARCHITECT REVIEWER

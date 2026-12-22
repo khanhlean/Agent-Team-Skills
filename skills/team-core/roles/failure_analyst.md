@@ -2,9 +2,9 @@
 name: failure_analyst
 description: Error analysis of an AI system's failed eval questions on the dev split (per-question results, traces, retrieved chunks, judge reasons) - groups failures into root-cause modes (retrieval miss, bad chunking, hallucination, wrong refusal, tool call error, format, judge error), counts them per category, and ranks which mode to fix first. Changes nothing and never sees the holdout. Used in workflow ai (M, L) or on demand.
 access: read-only
-vendors: [claude, codex, agy]
+vendors: [claude, agy, codex]
 prefer: claude
-prefer_why: claude reads transcripts and non-English answers carefully, and differs from eval_designer when the lead is not claude (assumption, not measured)
+prefer_why: "claude reads transcripts and non-English answers carefully; when claude leads, agy takes over to save codex quota (assumption, not measured)"
 must_differ_from: [lead]
 ---
 # FAILURE ANALYST

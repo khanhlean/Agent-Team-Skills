@@ -2,6 +2,19 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); the plugin version in `.claude-plugin/` must match the top entry.
 
+## [0.3.0] - 2026-12-22
+
+### Changed
+- Default vendors: `claude` for `coder` and `debugger`; `agy` for most reviewers; `codex` only where a third vendor is needed (`change_reviewer`, `red_teamer`, `judge_calibrator`).
+- `codex` runs GPT-6.2 Sol at low/medium effort and GPT-6.3 Astra at high. `claude` is pinned to `claude-opus-5-6` instead of the `opus` alias, so scores of different versions no longer mix.
+- Leaderboard: every model configured in `vendors.json` counts as current; only models no longer configured can become `stale`.
+
+### Added
+- Reasoning effort is capped at `high`: the engine refuses a `vendors.json` that uses a level listed in `blocked_effort_words` (`policy.json`).
+
+### Fixed
+- Unit tests no longer write fake score rows into the directory set by `TEAM_CORE_DATA`.
+
 ## [0.2.0] - 2026-12-21
 
 ### Changed

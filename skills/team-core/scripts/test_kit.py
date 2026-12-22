@@ -14,6 +14,7 @@ import kit  # noqa: E402
 
 _STATE = tempfile.TemporaryDirectory()  # engine log/stdout must not go to ~ during tests
 os.environ["TEAM_CORE_STATE"] = _STATE.name
+os.environ.pop("TEAM_CORE_DATA", None)  # never write test rows into the real leaderboard worktree
 
 # Fake vendor: reads the prompt file from "from <path> and follow", takes the "Output file:" line, writes the result.
 # No curly braces because cmd goes through str.format.
@@ -158,6 +159,19 @@ class Validate(unittest.TestCase):
             errs = "\n".join(kit.validate(kit.load(d)))
         for needle in ("prefer", "unknown role: ghost", ">= 2 vendors", "unknown level: Z", "empty or duplicate id", "exactly one"):
             self.assertIn(needle, errs)
+
+    def test_effort_above_cap_is_rejected(self):
+        cfg = kit.load()
+        self.assertEqual(kit.validate(cfg), [])
+        cfg["vendors"]["codex"]["effort"]["high"]["reasoning"] = "xhigh"
+        cfg["vendors"]["agy"]["effort"]["high"]["model"] = "Gemini Neon (XHigh)"
+        cfg["vendors"]["claude"]["cmd"][cfg["vendors"]["claude"]["cmd"].index("{effort}")] = "max"
+        self.assertEqual(sum("above the cap" in e for e in kit.validate(cfg)), 3)
+
+    def test_model_label_follows_effort(self):
+        v = {"cmd": ["{bin}", "-m", "{model}"], "effort": {"low": {"model": "small"}, "medium": {"model": "small"}, "high": {"model": "big"}}}
+        self.assertEqual([kit.vendor_model(v, e) for e in kit.EFFORTS], ["small", "small", "big"])
+        self.assertEqual(kit.vendor_model({"cmd": ["{bin}", "-m", "fixed"]}, "high"), "fixed")
 
 
 class Stack(unittest.TestCase):
@@ -466,6 +480,9 @@ class Scoring(unittest.TestCase):
         rows.append(self.row("2026-01-04T00:00:00", model="m2"))  # new model -> m1 stale
         st = {r["model"]: r["status"] for r in kit.aggregate(self.cfg, rows)["entries"][0]["ranking"]}
         self.assertEqual(st, {"m1": "stale", "m2": "provisional"})
+        self.cfg["vendors"]["good"]["effort"] = {"low": {"model": "m2"}, "medium": {"model": "m2"}, "high": {"model": "m1"}}
+        st = {r["model"]: r["status"] for r in kit.aggregate(self.cfg, rows)["entries"][0]["ranking"]}
+        self.assertEqual(st, {"m1": "confirmed", "m2": "provisional"})  # both configured: neither is stale
 
     def test_aggregate_drops_self_judging_and_is_deterministic(self):
         bad = self.row("2026-01-01T00:00:00", vendor="bad")
