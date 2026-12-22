@@ -2,9 +2,9 @@
 name: debugger
 description: Find the root cause of a bug whose cause is unknown and pin it with a failing reproduction test; no fix.
 access: write-tests
-vendors: [codex, claude, agy]
-prefer: codex
-prefer_why: "codex runs commands and reproduces bugs well (assumption, not measured)"
+vendors: [claude, codex, agy]
+prefer: claude
+prefer_why: "same coding scores as coder; no debugging benchmark exists yet (public benchmarks, 2026-12-22, not measured here)"
 inline: true
 ---
 # DEBUGGER

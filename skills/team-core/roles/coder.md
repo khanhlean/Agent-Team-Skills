@@ -2,9 +2,9 @@
 name: coder
 description: Make approved failing tests pass with the smallest correct change that fulfils the spec.
 access: write-code
-vendors: [codex, claude, agy]
-prefer: codex
-prefer_why: "codex is strong at editing code and running tests (assumption, not measured)"
+vendors: [claude, codex, agy]
+prefer: claude
+prefer_why: "claude leads Terminal-Bench 4.1 at low, medium and high effort (Artificial Analysis runs) (public benchmarks, 2026-12-22, not measured here)"
 must_differ_from: [test_writer]
 inline: true
 ---

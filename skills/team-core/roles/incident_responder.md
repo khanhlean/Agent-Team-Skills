@@ -2,9 +2,9 @@
 name: incident_responder
 description: Independent root-cause read of a live incident (service down, error spike, disk/memory full, failed backup/job/deploy) from logs and config the lead collected. Read-only, no fixes applied. On demand via kit.py run --role.
 access: read-only
-vendors: [codex, claude, agy]
-prefer: codex
-prefer_why: codex reads logs, config and commands well, and differs from the lead, which is usually claude (assumption, not measured)
+vendors: [agy, codex, claude]
+prefer: agy
+prefer_why: "agy has the lowest hallucination rate, which matters most when reading logs (public benchmarks, 2026-12-22, not measured here)"
 must_differ_from: [lead]
 ---
 # INCIDENT RESPONDER

@@ -166,6 +166,10 @@ def validate(cfg):
             errs += [w + "access missing %s" % a for a in ACCESS if a not in acc]
         eff = v.get("effort") or {}
         errs += [w + "effort missing %s" % e for e in EFFORTS if e not in eff]
+        words = cfg["policy"].get("blocked_effort_words") or []
+        texts = [str(c) for c in cmd] + [str(x) for e in eff.values() for x in e.values()]
+        errs += [w + "effort above the cap in policy.json: %r" % t for t in texts
+                 if {x.lower() for x in words} & set(re.findall(r"[a-z]+", t.lower()))]
     pol = cfg["policy"]
     for k in ("max_failures_per_step", "timeout_minutes"):
         if not isinstance(pol.get(k), int) or pol[k] < 1:
@@ -500,7 +504,9 @@ def aggregate(cfg, rows):
             counted += 1
             passes += r["outcome"] == "pass"
         machines = len({r["machine"] for r in rs})
-        if latest[(role, None if stack == "-" else stack, vendor)] != model:
+        # a vendor may run different models per effort level: those in vendors.json are all current
+        current = active_models(cfg.get("vendors", {}).get(vendor, {}))
+        if model not in current and latest[(role, None if stack == "-" else stack, vendor)] != model:
             status = "stale"
         elif counted >= rules["min_samples"] and machines >= rules["min_machines"]:
             status = "confirmed"
@@ -580,12 +586,17 @@ def write_score(cfg, task_file, stack, **f):
     return row
 
 
-def vendor_model(vcfg):
+def vendor_model(vcfg, effort="medium"):
+    """Model label for score rows. Fixed in cmd, or a vendor-level "model", or the model of this effort level."""
     cmd = vcfg.get("cmd", [])
     for i, c in enumerate(cmd[:-1]):
         if c in ("--model", "-m") and "{" not in cmd[i + 1]:
             return cmd[i + 1]
-    return vcfg.get("model") or "default"
+    return vcfg.get("model") or (vcfg.get("effort") or {}).get(effort, {}).get("model") or "default"
+
+
+def active_models(vcfg):
+    return {vendor_model(vcfg, e) for e in EFFORTS}
 
 
 def parse_candidate(text):
@@ -686,7 +697,7 @@ def cmd_blind(a, cfg):
         for j, scores in got.get(L, []):
             row = write_score(cfg, task_file=spec, stack=a.stack, workflow=a.workflow, step=a.step, role=a.role,
                               level=a.level, subject=dict(vendor=c["vendor"], model=c["model"]),
-                              judge=dict(vendor=j, model=vendor_model(cfg["vendors"][j])), blind=True,
+                              judge=dict(vendor=j, model=vendor_model(cfg["vendors"][j], effort)), blind=True,
                               scores=scores, outcome=c["outcome"])
             v = row_value(row, rules)
             print("| %s | judge%d | %s | %s |" % (L, sorted(plan).index(j) + 1, " | ".join(str(scores[x]) for x in rules["criteria"]),
@@ -810,7 +821,7 @@ def cmd_panel(a, cfg):
     random.SystemRandom().shuffle(judges)
     slots = {j: "judge%d" % k for k, j in enumerate(judges, 1)}
     state = state_dir(task)
-    (state / "panel_map.json").write_text(json.dumps({s: {"vendor": j, "model": vendor_model(cfg["vendors"][j])}
+    (state / "panel_map.json").write_text(json.dumps({s: {"vendor": j, "model": vendor_model(cfg["vendors"][j], a.effort or "medium")}
                                                       for j, s in slots.items()}, indent=2), encoding="utf-8")
     timeout = cfg["policy"]["timeout_minutes"] * 60
     got = {r["id"]: {} for r in rows}

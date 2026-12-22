@@ -145,7 +145,7 @@ skills/team-core/
 Scores live on a separate **`leaderboard` branch** (data only), so machines and CI can push there while `main` stays protected. After a judged step, `kit.py score` appends one row to `scores/<machine>.jsonl` in `$TEAM_CORE_DATA`. A row holds the role, vendor, model, outcome and 1–5 scores, plus a hash of the task (never its content). The machine id is a short hash. When scores are pushed to that branch, its CI runs `kit.py aggregate` and commits `leaderboard.json`:
 
 - value = 60% objective outcome + 40% judge score, scaled to 5
-- weights halve every 60 days; a newer model of the same vendor marks older rows `stale`
+- weights halve every 60 days; a newer model of the same vendor marks older rows `stale`, unless the older model is still configured in `vendors.json`
 - a row is `confirmed` once it has 10 samples from at least 2 machines; self-judged rows are dropped
 
 Set up once per machine (installed skills are overwritten on update, so scores must live outside them):

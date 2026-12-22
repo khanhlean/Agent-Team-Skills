@@ -2,9 +2,9 @@
 name: red_teamer
 description: Write attack scenarios against an AI system (prompt injection, out-of-scope and jailbreak, data leak across departments or tenants, poisoned documents, tool misuse) with the expected safe behaviour for each. Writes scenarios only; the lead runs them. Used in workflow ai (M, L) or on demand.
 access: write-tests
-vendors: [codex, agy, claude]
-prefer: codex
-prefer_why: codex differs from eval_designer (claude by default), giving a different attacker's view (assumption, not measured)
+vendors: [agy, codex, claude]
+prefer: agy
+prefer_why: "agy leads WebExploitBench in its maker's own table and differs from eval_designer, codex (public benchmarks, 2026-12-22, not measured here)"
 must_differ_from: [lead, eval_designer]
 ---
 # RED TEAMER
