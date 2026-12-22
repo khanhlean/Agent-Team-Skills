@@ -5,7 +5,7 @@ description: "Default process for any sizeable code change, run through a cross-
 
 # Team code: workflow `code`
 
-This skill is the coding process. Roles, vendor choice, CLI calls and logging come from the **team-core** skill (sibling folder `../team-core/`): read its `SKILL.md` first and follow it. Steps, levels and conditions are in `../team-core/workflows/code.json`; show them with `kit.py plan code --level <S|M|L> --lead <you>`.
+This skill is the coding process. Roles, vendor choice, CLI calls and logging come from the **team-core** skill (sibling folder `../team-core/`): read its `SKILL.md` first and follow it. Steps, levels and conditions are in `../team-core/workflows/code.json`; show them with `kit.py plan code --level <XS|S|M|L|XL> --lead <you>`.
 
 Why non-interactive: a print/exec call ends with an exit code and a result file, so there is no screen-scraping or status guessing. Nothing is committed by any agent.
 
@@ -13,9 +13,9 @@ Why non-interactive: a print/exec call ends with an exit code and a result file,
 
 - When you start this workflow without being asked, say so in one line (level and why) so the user can stop it. Pick the level from `code.json`; if the task turns out to be a small direct edit, leave the workflow and just do it.
 - Business decisions always belong to the user. The `grill` step uses the `grilling` skill: one question at a time, each with a recommended answer. The approved `spec.md` is the only gate; after it, phase B (tests -> code -> review) runs without stops, except a business question the spec does not answer or the engine's stop (exit 1).
-- If an S task turns out to need a business decision, move it to M.
+- **Size:** when unsure between two sizes, take the smaller one, except that money, permissions, multi-company or existing data always means L or above. If a risk or a business question shows up on the way, move up: run only the steps the new size adds, keep what is done. The approval gate exists from M up; in XS and S, one "ok" on the plan (S: with its short spec) is enough.
 - Tiny UI tweaks (a label, a colour, spacing) do not need this workflow: do them directly. UI-heavy work (several screens, a new layout): run `coder` with `--vendor agy --reason "multi-screen UI"`; this is an assumption to check against `kit.py report` data, and agy has no permission flags, so review its diff closely.
-- TDD at every level: a failing test exists before the fix. In S the coder writes the regression test first and records its red output; the reviewer checks it. Test-only tasks (covering existing code) expect green.
+- TDD at every level: a failing test exists before the fix. In XS and S the coder writes the test first and records its red output; the reviewer checks it. Test-only tasks (covering existing code) expect green.
 - Tests already written by QA (a commit to cherry-pick): they are the gate. Cherry-pick them into the worktree, confirm they are red, log the `tests` step as skipped with that reason.
 
 ## Workspace

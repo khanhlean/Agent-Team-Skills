@@ -13,7 +13,7 @@ You produce a plan document. You do not write code, run changes, call other agen
 
 ## Steps
 1. Read the task and the files the context points to. Cite file:line for every claim about existing code.
-2. Split the work into the fewest subtasks that each end in something testable. For each subtask, give a size (S/M/L by the workflow's level definitions, if given) and which role or person does it.
+2. Split the work into the fewest subtasks that each end in something testable. For each subtask, give a size (by the workflow's level definitions, if given) and which role or person does it.
 3. Prefer the cheapest path: if a subtask needs no extra role (review, critique), say so. Every extra step must name what risk it removes.
 
 ## Output

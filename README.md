@@ -67,7 +67,7 @@ The agent team (`team-*`) needs at least one AI CLI on `PATH`, and works best wi
 
 | Skill | What it does | Gate |
 |---|---|---|
-| [`team-code`](skills/team-code/SKILL.md) | Feature / bug through diagnose → spec → critique → grill → tests → code → review → security, sized S/M/L | Tests (TDD) |
+| [`team-code`](skills/team-code/SKILL.md) | Feature / bug through diagnose → spec → critique → grill → tests → code → review → security, sized XS to XL | Tests (TDD) |
 | [`team-ops`](skills/team-ops/SKILL.md) | Infra change or live incident: evidence → diagnosis → runbook with rollback → review → approval → execute → verify | Real verify signal, user approval |
 | [`team-ai`](skills/team-ai/SKILL.md) | Change a prompt, RAG pipeline, guardrail or model, driven by evals: golden set, dev/holdout split, baseline, red-team, multi-judge agreement | Holdout numbers |
 | [`team-data`](skills/team-data/SKILL.md) | Reports, SQL views, dashboards, KPIs | Reconciliation against source of truth |
@@ -128,7 +128,7 @@ When a CLI changes its flags or model names, edit only [`skills/team-core/vendor
 ```
 skills/team-core/
   roles/<role>.md        expert lens: access level, allowed vendors, preferred vendor + why, must_differ_from
-  workflows/<name>.json  ordered steps, S/M/L levels, conditions (paths, diff regex, ask_user), user gates
+  workflows/<name>.json  ordered steps, size levels (S/M/L; code: XS to XL), conditions (paths, diff regex, ask_user), levels that always run a conditional step, user gates
   stacks/<name>.json|md  framework knowledge, auto-detected from the workdir
   vendors.json           CLI adapters: binary lookup, argv template, access flags, effort mapping
   policy.json            retries, timeout, scoring rules

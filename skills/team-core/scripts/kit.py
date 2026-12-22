@@ -196,7 +196,8 @@ def validate(cfg):
                     errs.append(ws + "unknown role: %s" % s["role"])
                 if not s.get("output"):
                     errs.append(ws + "role step must have output")
-            errs += [ws + "unknown level: %s" % lv for lv in s.get("levels") or [] if lv not in levels]
+            errs += [ws + "unknown level: %s" % lv for lv in (s.get("levels") or []) + (s.get("always_levels") or [])
+                     if lv not in levels]
             when = s.get("when") or {}
             errs += [ws + "when has unknown key: %s" % k for k in set(when) - WHEN_KEYS]
             for rx in when.get("diff_regex") or []:
@@ -980,7 +981,7 @@ def cmd_plan(a, cfg):
             continue
         s = apply_stack(cfg, stack, s)[0]
         n += 1
-        when = s.get("when") or {}
+        when = {} if a.level in (s.get("always_levels") or []) else s.get("when") or {}
         cond = "; ".join("%s=%s" % (k, when[k]) for k in sorted(when))
         if "lead" in s:
             print("%d. %s [lead]%s %s" % (n, s["id"], " [gate:%s]" % s["gate"] if s.get("gate") else "", s["lead"]))
@@ -1022,7 +1023,8 @@ def cmd_run(a, cfg):
     if step.get("levels") and a.level not in step["levels"]:
         print("SKIP: step %s is not part of level %s" % (step["id"], a.level))
         return EXIT_SKIP
-    cond = condition(step, workdir, a.base, a.approved)
+    always = a.level in (step.get("always_levels") or [])
+    cond = "run" if always else condition(step, workdir, a.base, a.approved)
     if cond == "ask":
         print("ASK: %s  (if the user agrees, rerun with --approved)" % step["when"]["ask_user"])
         return EXIT_ASK

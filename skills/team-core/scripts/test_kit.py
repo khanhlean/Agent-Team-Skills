@@ -154,11 +154,22 @@ class Validate(unittest.TestCase):
     def test_catches_broken_config(self):
         with tempfile.TemporaryDirectory() as d:
             make_kit(d, {"a": role_md("a", vendors="[good]", prefer="nope", extra="must_differ_from: [ghost]\n")},
-                     [{"id": "x", "role": "ghost", "output": "o.md", "levels": ["Z"]},
+                     [{"id": "x", "role": "ghost", "output": "o.md", "levels": ["Z"], "always_levels": ["Q"]},
                       {"id": "x", "lead": "y", "role": "a"}])
             errs = "\n".join(kit.validate(kit.load(d)))
-        for needle in ("prefer", "unknown role: ghost", ">= 2 vendors", "unknown level: Z", "empty or duplicate id", "exactly one"):
+        for needle in ("prefer", "unknown role: ghost", ">= 2 vendors", "unknown level: Z", "unknown level: Q", "empty or duplicate id", "exactly one"):
             self.assertIn(needle, errs)
+
+    def test_code_sizes_add_steps_gradually(self):
+        wf = kit.load()["workflows"]["code"]
+        ids = lambda lv: [s["id"] for s in wf["steps"] if lv in s.get("levels", [lv])]
+        self.assertEqual(list(wf["levels"]), ["XS", "S", "M", "L", "XL"])
+        self.assertEqual(ids("XS"), ["diagnose", "code", "green", "review", "security", "bring_back"])
+        self.assertEqual(set(ids("S")) - set(ids("XS")), {"spec"})
+        self.assertEqual(set(ids("M")) - set(ids("S")), {"grill", "tests", "red"})
+        self.assertEqual(set(ids("L")) - set(ids("M")), {"spec_critique"})
+        self.assertEqual(set(ids("XL")) - set(ids("L")), {"architecture"})
+        self.assertEqual(next(s for s in wf["steps"] if s["id"] == "security")["always_levels"], ["L", "XL"])
 
     def test_effort_above_cap_is_rejected(self):
         cfg = kit.load()
@@ -318,6 +329,7 @@ class EndToEnd(unittest.TestCase):
         }, [{"id": "write", "role": "writer", "output": "w.md"},
             {"id": "check", "role": "checker", "output": "c.md", "levels": ["L"]},
             {"id": "ask", "role": "asker", "output": "a.md", "when": {"ask_user": "Run it?"}},
+            {"id": "guard", "role": "asker", "output": "g.md", "when": {"paths": ["*security/*"]}, "always_levels": ["L"]},
             {"id": "lead_step", "lead": "lead does it"}])
         self.common = ["--level", "L", "--workdir", str(self.work), "--task-dir", str(self.task)]
 
@@ -363,6 +375,19 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("vendor=good", out)
         self.assertFalse(self.task.exists())  # dry-run writes nothing
         self.assertEqual(self.run_step("lead_step")[0], kit.EXIT_USAGE)
+
+    def test_always_levels_ignore_the_diff_condition(self):
+        # L: runs without --base and without a matching diff; S: the condition still applies (and needs --base)
+        rc, out = self.run_step("guard", "--dry-run")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("vendor=good", out)
+        rc, out = run_cli("--kit", str(self.kit), "run", "wf", "guard", "--level", "S", "--workdir", str(self.work),
+                          "--task-dir", str(self.task), "--dry-run")
+        self.assertEqual(rc, kit.EXIT_USAGE)
+        self.assertIn("--base is required", out)
+        plan = ["--kit", str(self.kit), "plan", "wf", "--workdir", str(self.work), "--level"]
+        self.assertNotIn("*security/*", run_cli(*(plan + ["L"]))[1])
+        self.assertIn("*security/*", run_cli(*(plan + ["S"]))[1])
 
     def test_single_role_without_workflow(self):
         rc, out = run_cli("--kit", str(self.kit), "run", "--role", "asker", "--effort", "high",

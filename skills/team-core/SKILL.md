@@ -61,7 +61,7 @@ Task folders that do not belong in a repo live under `${TEAM_CORE_TASKS:-~/.team
 
 ## Running a workflow
 
-1. `kit.py plan <workflow> --level <L> --lead <your vendor> --workdir <W>`: follow the printed `Lead notes` of the detected stack (use `--stack <x>[,<y>]|none` if detection is wrong, and pass the same `--stack` to every `run`); show the user the level, one-line reason and the step list; wait for "ok". When unsure between levels, pick the higher one.
+1. `kit.py plan <workflow> --level <L> --lead <your vendor> --workdir <W>`: follow the printed `Lead notes` of the detected stack (use `--stack <x>[,<y>]|none` if detection is wrong, and pass the same `--stack` to every `run`); show the user the level, one-line reason and the step list; wait for "ok". When unsure between levels, pick the higher one, unless the workflow's own skill says otherwise (team-code does).
 2. For each step in order:
    - `lead` step: do it yourself. A `gate: user` step stops until the user approves.
    - `role` step: write a context file (facts only, below), then
