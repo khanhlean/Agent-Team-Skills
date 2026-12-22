@@ -9,7 +9,7 @@
     {
       "name": "agent-team-skills",
       "source": "./",
-      "version": "0.3.1",
+      "version": "0.4.0",
       "description": "Daily engineering skills (diagnose, code review, spec, TDD, handoff, PR) plus a cross-vendor agent team (Claude, Codex, Antigravity) that checks each other's work, with blind scoring.",
       "category": "engineering",
       "keywords": [

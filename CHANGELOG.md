@@ -2,6 +2,18 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); the plugin version in `.claude-plugin/` must match the top entry.
 
+## [0.4.0] - 2026-12-22
+
+### Changed
+- `team-code` has five sizes, XS to XL. The old S is now XS; the new S adds a short spec without a separate test writer; the old L is split into L (spec critique) and XL (plus architecture review). Security review always runs at L and XL.
+- `team-ai` has four sizes, XS to L, and runs only the checks for the parts a change touches: guardrail, agent behaviour or answers. A guardrail change no longer needs a golden set or judge calibration. Attacks now run before and after the change, together with legitimate requests that must not be blocked. L adds a security review.
+- `team-code` and `team-ai` take the smaller size when unsure, except for money, permissions and sensitive data.
+- Score rows recorded before this version keep their old size names.
+
+### Added
+- `case_score.py`: scores guardrail and behaviour cases by rules, without a model call; undecided cases go to a person.
+- `always_levels` on a workflow step: the levels at which a conditional step always runs.
+
 ## [0.3.1] - 2026-12-22
 
 ### Changed

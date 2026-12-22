@@ -171,6 +171,22 @@ class Validate(unittest.TestCase):
         self.assertEqual(set(ids("XL")) - set(ids("L")), {"architecture"})
         self.assertEqual(next(s for s in wf["steps"] if s["id"] == "security")["always_levels"], ["L", "XL"])
 
+    def test_ai_sizes_and_parts(self):
+        wf = kit.load()["workflows"]["ai"]
+        steps = {s["id"]: s for s in wf["steps"]}
+        ids = lambda lv: [s["id"] for s in wf["steps"] if lv in s.get("levels", [lv])]
+        # steps the engine runs without asking which part is touched
+        fixed = lambda lv: {i for i in ids(lv) if "role" in steps[i]
+                            and ("ask_user" not in (steps[i].get("when") or {}) or lv in steps[i].get("always_levels", []))}
+        self.assertEqual(list(wf["levels"]), ["XS", "S", "M", "L"])
+        self.assertEqual(ids("XS"), ["define", "baseline", "change", "eval_run", "decide"])
+        self.assertEqual(fixed("S"), {"change", "review"})
+        self.assertEqual(fixed("M"), {"change", "review"})
+        self.assertEqual(fixed("L"), {"change", "review", "red_team", "security"})
+        for i in ("eval_design", "label_sample", "calibrate", "failure_analysis"):
+            self.assertEqual(steps[i]["levels"], ["M", "L"])
+        self.assertLess(ids("S").index("red_team"), ids("S").index("baseline"))  # attacks exist before the first run
+
     def test_effort_above_cap_is_rejected(self):
         cfg = kit.load()
         self.assertEqual(kit.validate(cfg), [])
