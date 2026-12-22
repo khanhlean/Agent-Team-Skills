@@ -32,7 +32,7 @@ Why non-interactive: a print/exec call ends with an exit code and a result file,
 - In the worktree `git add -A <paths>` (workers create files at any step), then `git diff --cached --binary <base>` -> in the main checkout `git apply --check` -> `git apply`; confirm with `diff -rq` between the two module folders, run the test command there, `git add` the changed paths. Do not commit unless the user says so.
 - Once the main checkout is green, remove the worktree, its branch and the per-task conf (`git worktree remove --force`, `git branch -D`, `rm`).
 - Close the item in the module's PLAN/README if the repo uses them.
-- Report: level, `kit.py report` table (step, vendor, reason, time, cost), totals, test result, review and security verdicts with findings, what is staged, what is left. The user wants time and cost at the end of every run.
+- Report: level, the `kit.py report` output unchanged (tokens, time and cost per run), test result, review and security verdicts with findings, what is staged, what is left. The user wants time and cost at the end of every run.
 
 ## Limits (known, 2026-12-18)
 

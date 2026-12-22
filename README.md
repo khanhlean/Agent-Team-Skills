@@ -86,7 +86,7 @@ The agent team (`team-*`) needs at least one AI CLI on `PATH`, and works best wi
 > run this through the agent team: add rate limiting to the /login endpoint
 ```
 
-The last one loads `team-code`. The lead shows you the plan from `kit.py plan code --level M` and waits for your "ok", then drives each step.
+The last one loads `team-code`. The lead shows you the plan from `kit.py plan code --level M` and waits for your "ok", then drives each step. The final report ends with tokens, time and cost per run (`kit.py report`), so you can see which step or repeated round the money went to.
 
 Check the engine without calling any AI:
 

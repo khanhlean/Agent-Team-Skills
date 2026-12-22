@@ -2,6 +2,13 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); the plugin version in `.claude-plugin/` must match the top entry.
 
+## [0.5.0] - 2026-12-22
+
+### Added
+- `kit.py report` shows, for every run, new input, input read from cache, output, minutes and USD, then the most expensive run, the share per vendor, and what repeated rounds and failed attempts cost. `--lang vi` prints it in Vietnamese; `--details` adds the previous columns.
+- The engine saves token usage for all three CLIs. `codex` now runs with `--json`, the only mode that separates cached input.
+- `usage_fields` and `price_per_mtok` in `vendors.json`; USD is computed from list prices when the CLI reports no cost.
+
 ## [0.4.0] - 2026-12-22
 
 ### Changed

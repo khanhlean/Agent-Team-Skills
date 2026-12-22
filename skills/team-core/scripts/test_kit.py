@@ -377,7 +377,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual([(e["vendor"], e["status"], e.get("diversity")) for e in check],
                          [("bad", "fail", "diverse"), ("good", "ok", "same-vendor")])
         self.assertIn("same-vendor", check[1]["reason"])
-        rc, out = run_cli("--kit", str(self.kit), "report", "--task-dir", str(self.task))
+        rc, out = run_cli("--kit", str(self.kit), "report", "--details", "--task-dir", str(self.task))
         self.assertIn("same-vendor", out)
         self.assertIn("1 step(s) ran on the same vendor", out)
 
@@ -422,7 +422,7 @@ class EndToEnd(unittest.TestCase):
         rc, out = run_cli(*(base + ["--step", "check", "--vendor", "good", "--reason", "x"]))
         self.assertEqual(rc, kit.EXIT_USAGE)  # checker lacks inline: true
         rc, out = run_cli("--kit", str(self.kit), "report", "--task-dir", str(self.task))
-        self.assertIn("| write | writer | good |", out)
+        self.assertIn("| Write 1 | good |", out)
 
 
 class Scoring(unittest.TestCase):

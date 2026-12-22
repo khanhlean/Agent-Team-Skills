@@ -46,6 +46,7 @@ KIT = Path(__file__).resolve().parent.parent
 ACCESS = ("read-only", "write-tests", "write-code")
 EFFORTS = ("low", "medium", "high")
 WHEN_KEYS = {"paths", "diff_regex", "ask_user"}
+TOKEN_KEYS = ("new", "cached", "out")
 EXIT_FAIL, EXIT_USAGE, EXIT_SKIP, EXIT_ASK = 1, 2, 10, 11
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -166,6 +167,11 @@ def validate(cfg):
             errs += [w + "access missing %s" % a for a in ACCESS if a not in acc]
         eff = v.get("effort") or {}
         errs += [w + "effort missing %s" % e for e in EFFORTS if e not in eff]
+        fields, price = v.get("usage_fields"), v.get("price_per_mtok")
+        if fields is not None and (set(fields) != set(TOKEN_KEYS) or not all(isinstance(x, list) and x for x in fields.values())):
+            errs.append(w + "usage_fields needs a non-empty list for each of %s" % ", ".join(TOKEN_KEYS))
+        if price is not None and not all(isinstance(price.get(k), (int, float)) for k in TOKEN_KEYS):
+            errs.append(w + "price_per_mtok needs a number for each of %s" % ", ".join(TOKEN_KEYS))
         words = cfg["policy"].get("blocked_effort_words") or []
         texts = [str(c) for c in cmd] + [str(x) for e in eff.values() for x in e.values()]
         errs += [w + "effort above the cap in policy.json: %r" % t for t in texts
@@ -418,14 +424,46 @@ def append_log(task_dir, **entry):
         fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
-def read_cost(vendor, path):
-    field = vendor.get("cost_json_field")
-    if not field:
-        return None
+def _dig(obj, dotted):
+    for k in dotted.split("."):
+        obj = obj.get(k) if isinstance(obj, dict) else None
+    return obj
+
+
+def read_usage(vendor, path):
+    """Tokens and cost of one CLI call, read from its saved stdout (one JSON object, or JSON lines: the last one with usage).
+
+    tokens: new = input not served from cache, cached = input read from cache, out = output including reasoning.
+    usd: the CLI's own figure, else computed from price_per_mtok (list price). Unknown stays None, never 0."""
+    none = {"cost_usd": None, "tokens": None, "usd": None}
+    fields = vendor.get("usage_fields") or {}
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8")).get(field)
-    except (OSError, ValueError, AttributeError):
-        return None
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return none
+    objs = []
+    for chunk in [text] + text.splitlines()[::-1]:
+        try:
+            o = json.loads(chunk)
+        except ValueError:
+            continue
+        if isinstance(o, dict):
+            objs.append(o)
+    cost = next((o[vendor["cost_json_field"]] for o in objs if o.get(vendor.get("cost_json_field")) is not None), None)
+    tokens = None
+    for o in objs if fields else []:
+        vals = {}
+        for k, paths in fields.items():
+            nums = [(-1 if p.startswith("-") else 1, _dig(o, p.lstrip("-"))) for p in paths]
+            if isinstance(nums[0][1], int):  # the first field is the main one; others may be absent
+                vals[k] = max(0, sum(sign * n for sign, n in nums if isinstance(n, int)))
+        if set(vals) == set(TOKEN_KEYS):
+            tokens = vals
+            break
+    price, usd = vendor.get("price_per_mtok"), cost
+    if usd is None and tokens and price:
+        usd = round(sum(tokens[k] * price[k] for k in TOKEN_KEYS) / 1e6, 4)
+    return {"cost_usd": cost, "tokens": tokens, "usd": usd}
 
 
 # ---------- scoring (shared across machines via git) ----------
@@ -678,7 +716,7 @@ def cmd_blind(a, cfg):
         except (OSError, ValueError):
             res = None
         append_log(task, step="blind", role="blind_judge", vendor=j, status="ok" if res else "fail", exit=rc,
-                   seconds=round(time.time() - start), cost_usd=read_cost(vcfg, stdout_p), judge_slot=k)
+                   seconds=round(time.time() - start), judge_slot=k, **read_usage(vcfg, stdout_p))
         if not res:
             print("FAIL: judge%d exit=%s, could not read %s (log %s)" % (k, rc, out.name, stdout_p))
             continue
@@ -848,7 +886,7 @@ def cmd_panel(a, cfg):
         except (OSError, ValueError):
             res = None
         append_log(task, step="panel", role="eval_judge", vendor=j, status="ok" if isinstance(res, dict) else "fail",
-                   exit=rc, seconds=round(time.time() - start), cost_usd=read_cost(vcfg, stdout_p), judge_slot=slot)
+                   exit=rc, seconds=round(time.time() - start), judge_slot=slot, **read_usage(vcfg, stdout_p))
         if not isinstance(res, dict):
             print("FAIL: %s exit=%s, could not read %s" % (slot, rc, out.name))
             continue
@@ -1091,7 +1129,7 @@ def cmd_run(a, cfg):
         ok = rc == 0 and out.is_file() and out.stat().st_mtime >= start - 2
         status = "ok" if ok else "fail"
         append_log(task, status=status, vendor=v, reason=reason, diversity=diversity, effort=effort, attempt=i, seconds=secs,
-                   cost_usd=read_cost(vcfg, stdout_p), exit=rc, output=str(out) if ok else None, **base)
+                   exit=rc, output=str(out) if ok else None, **dict(base, **read_usage(vcfg, stdout_p)))
         print("%s: step=%s vendor=%s attempt=%d %ss exit=%s%s" % (status.upper(), step["id"], v, i, secs, rc,
                                                              " output=%s" % out if ok else " log=%s" % stdout_p))
         if ok:
@@ -1124,18 +1162,85 @@ def cmd_log(a, cfg):
     return 0
 
 
+REPORT_TEXT = {
+    "en": dict(head=["Run", "AI", "New input", "From cache", "Output", "Minutes", "USD"], na="n/a", failed="failed",
+               total="Total, %d runs", million="M", top="Most expensive: %s (%d%%)", by="Share of cost: %s",
+               again="Repeated rounds: %s USD (%d%%)", wasted="Failed attempts: %s USD (%d%%)", skipped="Skipped: %s",
+               missing="%d run(s) without token data: the total is too low.",
+               note="USD: reported by the CLI, else computed from API list prices, to compare steps; subscriptions are not billed this way. The lead's own tokens are not included.",
+               steps={}),
+    "vi": dict(head=["Lượt", "AI", "Đọc mới", "Đọc lại từ cache", "Viết ra", "Phút", "USD"], na="không có", failed="lỗi",
+               total="Tổng %d lượt", million=" triệu", top="Tốn nhất: %s (%d%%)", by="Tỷ trọng chi phí: %s",
+               again="Làm lại từ vòng 2: %s USD (%d%%)", wasted="Lượt lỗi: %s USD (%d%%)", skipped="Bước bỏ qua: %s",
+               missing="%d lượt không có số token, nên tổng thấp hơn thực tế.",
+               note="USD: CLI tự báo, hoặc tính theo giá API niêm yết để so các bước với nhau; gói thuê bao không trừ tiền theo cách này. Chưa gồm token của AI lead.",
+               steps={"tests": "Test", "security": "Bảo mật", "diagnose": "Tìm nguyên nhân", "spec_critique": "Phản biện spec",
+                      "architecture": "Kiến trúc", "change": "Sửa", "failure_analysis": "Phân tích lỗi", "calibrate": "Hiệu chuẩn",
+                      "eval_design": "Bộ câu hỏi", "critique": "Phản biện", "reconcile": "Đối soát"}),
+}
+
+
 def cmd_report(a, cfg):
-    entries = read_log(a.task_dir)
-    print("| Step | Role | Vendor | Attempt | Reason | Effort | Seconds | Cost USD | Status | Diversity |")
-    print("|---|---|---|---|---|---|---|---|---|---|")
-    secs = cost = 0
+    entries, t, vi = read_log(a.task_dir), REPORT_TEXT[a.lang], a.lang == "vi"
+
+    def num(x, digits=0):
+        out = "{:,.{}f}".format(x, digits)
+        return out.translate(str.maketrans(",.", ".,")) if vi else out
+
+    def tok(n, digits=0):
+        return t["na"] if n is None else str(n) if n < 1000 else num(n / 1000, digits) + "K"
+
+    def big(n, digits=0):
+        return num(n / 1e6, 1) + t["million"] if n >= 1e6 else tok(n, digits)
+
+    runs, done = [], {}
     for e in entries:
-        secs += e.get("seconds") or 0
-        cost += e.get("cost_usd") or 0
-        print("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % tuple(
-            "-" if e.get(k) is None else e.get(k)
-            for k in ("step", "role", "vendor", "attempt", "reason", "effort", "seconds", "cost_usd", "status", "diversity")))
-    print("\nTotal: %d step-log, %ds, $%.2f (only vendors that report cost; agy/codex are subscriptions)" % (len(entries), secs, cost))
+        if not e.get("vendor") or e.get("status") == "skip":
+            continue
+        step, fail = str(e.get("step")), e.get("status") == "fail"
+        n = done.get(step, 0) + 1
+        if not fail:
+            done[step] = n
+        name = "%s %d" % (t["steps"].get(step) or step.replace("_", " ").capitalize(), n)
+        runs.append(dict(name=name + (" (%s)" % t["failed"] if fail else ""), n=n, fail=fail, vendor=e["vendor"],
+                         tokens=e.get("tokens") or {}, secs=e.get("seconds") or 0,
+                         usd=e["usd"] if e.get("usd") is not None else e.get("cost_usd")))
+    print("| " + " | ".join(t["head"]) + " |\n|" + "---|" * len(t["head"]))
+    for r in runs:
+        k = r["tokens"]
+        print("| %s | %s | %s | %s | %s | %s | %s |" % (
+            r["name"], r["vendor"], tok(k.get("new")), tok(k.get("cached")), tok(k.get("out"), 1), num(r["secs"] / 60, 1),
+            t["na"] if r["usd"] is None else num(r["usd"], 2)))
+    sums = {k: sum(r["tokens"].get(k) or 0 for r in runs) for k in TOKEN_KEYS}
+    usd = sum(r["usd"] or 0 for r in runs)
+    print("| **%s** |  | ~%s | ~%s | ~%s | %s | ~%s |" % (
+        t["total"] % len(runs), big(sums["new"]), big(sums["cached"]), big(sums["out"], 1),
+        num(sum(r["secs"] for r in runs) / 60, 1), num(usd, 2)))
+    print()
+    if usd:
+        pct = lambda x: round(100 * x / usd)
+        top = max(runs, key=lambda r: r["usd"] or 0)
+        print("- " + t["top"] % (top["name"], pct(top["usd"])))
+        by = {}
+        for r in runs:
+            by[r["vendor"]] = by.get(r["vendor"], 0) + (r["usd"] or 0)
+        print("- " + t["by"] % ", ".join("%s %d%%" % (v, pct(x)) for v, x in sorted(by.items(), key=lambda i: -i[1])))
+        for key, part in (("again", [r for r in runs if r["n"] > 1 and not r["fail"]]), ("wasted", [r for r in runs if r["fail"]])):
+            x = sum(r["usd"] or 0 for r in part)
+            if x:
+                print("- " + t[key] % (num(x, 2), pct(x)))
+    skipped = ["%s (%s)" % (e.get("step"), e.get("reason") or "-") for e in entries if e.get("status") == "skip"]
+    if skipped:
+        print("- " + t["skipped"] % "; ".join(skipped))
+    missing = sum(1 for r in runs if not r["tokens"])
+    if missing:
+        print("- " + t["missing"] % missing)
+    print("- " + t["note"])
+    if a.details:
+        print("\n| Step | Role | Vendor | Attempt | Reason | Effort | Seconds | Status | Diversity |\n|" + "---|" * 9)
+        for e in entries:
+            print("| %s |" % " | ".join("-" if e.get(k) is None else str(e[k]) for k in (
+                "step", "role", "vendor", "attempt", "reason", "effort", "seconds", "status", "diversity")))
     same = sum(1 for e in entries if e.get("diversity") == "same-vendor" and e.get("status") == "ok")
     if same:
         print("Warning: %d step(s) ran on the same vendor as the step they must be independent from (clean context, but shared model blind spots)." % same)
@@ -1169,8 +1274,10 @@ def main(argv=None):
     p.add_argument("--vendor")
     p.add_argument("--lead")
     p.add_argument("--status", choices=("ok", "skip"), default="ok")
-    p = sub.add_parser("report")
+    p = sub.add_parser("report", help="tokens, time and cost of every run, ready to paste into the final report")
     p.add_argument("--task-dir", required=True)
+    p.add_argument("--lang", choices=sorted(REPORT_TEXT), default="en")
+    p.add_argument("--details", action="store_true", help="also print role, reason, effort and diversity per run")
     p = sub.add_parser("score")
     for f in ("--workflow", "--step", "--role", "--subject-vendor", "--subject-model", "--judge-vendor",
               "--judge-model", "--task-file", "--scores"):
