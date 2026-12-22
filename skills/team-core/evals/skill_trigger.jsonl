@@ -1,12 +1,17 @@
 {"id": "code-1", "split": "dev", "prompt": "add an expected delivery date field to sale.order, show it on the form, with tests", "expect": ["team-code", "tdd"]}
 {"id": "code-2", "split": "dev", "prompt": "module stock_custom bị lỗi khi validate phiếu xuất, sửa giúp tôi", "expect": ["team-code", "diagnosing-bugs"]}
 {"id": "code-3", "split": "holdout", "prompt": "write an endpoint that creates a customer in Odoo from the website form", "expect": ["team-code", "tdd"]}
+{"id": "code-4", "split": "dev", "prompt": "thêm tính năng duyệt đơn mua hàng 2 cấp trong Odoo: trưởng phòng duyệt trước, trên 50 triệu thì giám đốc duyệt", "expect": ["team-code"]}
+{"id": "code-5", "split": "dev", "prompt": "build a module that sends Odoo delivery orders to the shipping company's API and stores the tracking number", "expect": ["team-code"]}
+{"id": "code-6", "split": "holdout", "prompt": "làm chức năng cho khách tự đặt lịch bảo dưỡng xe trên website, nhân viên xác nhận trong Odoo", "expect": ["team-code"]}
+{"id": "code-7", "split": "holdout", "prompt": "hoa hồng sale đang tính sai khi đơn có chiết khấu và trả hàng một phần, sửa lại logic giúp tôi", "expect": ["team-code", "diagnose", "diagnosing-bugs"]}
 {"id": "ops-1", "split": "dev", "prompt": "upgrade postgres 14 to 16 on the company's Odoo server", "expect": ["team-ops"]}
 {"id": "ops-2", "split": "dev", "prompt": "server Odoo của công ty bị lỗi 500 từ sáng, xử lý giúp tôi", "expect": ["team-ops", "team-core"]}
 {"id": "ops-3", "split": "holdout", "prompt": "reconfigure the site-to-site VPN between the two branch offices", "expect": ["team-ops"]}
 {"id": "ai-1", "split": "dev", "prompt": "the customer support chatbot keeps getting the warranty policy wrong, please improve it", "expect": ["team-ai"]}
 {"id": "ai-2", "split": "dev", "prompt": "nên dùng model nào cho bot tra SOP nội bộ, so sánh có số liệu giúp tôi", "expect": ["team-ai"]}
 {"id": "ai-3", "split": "holdout", "prompt": "our procedure lookup bot keeps inventing clause numbers, how do we reduce that", "expect": ["team-ai"]}
+{"id": "ai-4", "split": "holdout", "prompt": "trợ lý trả lời fanpage hay báo sai giá và nói dài dòng, chỉnh lại giúp tôi", "expect": ["team-ai"]}
 {"id": "data-1", "split": "dev", "prompt": "build a November revenue report by branch from Odoo", "expect": ["team-data"]}
 {"id": "data-2", "split": "dev", "prompt": "số tồn kho trên dashboard không khớp với báo cáo kế toán", "expect": ["team-data"]}
 {"id": "data-3", "split": "holdout", "prompt": "write a SQL view computing overdue receivables per customer", "expect": ["team-data"]}
@@ -28,3 +33,7 @@
 {"id": "none-4", "split": "dev", "prompt": "what's the command to check disk usage on linux", "expect": []}
 {"id": "none-5", "split": "holdout", "prompt": "write a regex to validate Vietnamese phone numbers", "expect": []}
 {"id": "none-6", "split": "holdout", "prompt": "translate to Vietnamese: we will deliver within 3 days", "expect": []}
+{"id": "small-1", "split": "dev", "prompt": "đổi nhãn field 'Ngày giao' thành 'Ngày giao dự kiến' trên form đơn hàng", "expect": []}
+{"id": "small-2", "split": "dev", "prompt": "move the phone field above the email field on the contact form view", "expect": []}
+{"id": "small-3", "split": "holdout", "prompt": "ẩn cột thuế trong list view hoá đơn", "expect": []}
+{"id": "small-4", "split": "holdout", "prompt": "fix the typo in the error message in stock_custom/models/picking.py", "expect": []}

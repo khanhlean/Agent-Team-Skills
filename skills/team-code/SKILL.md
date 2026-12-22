@@ -1,6 +1,6 @@
 ---
 name: team-code
-description: Run a coding task through a cross-vendor agent team (spec, critique, tests, code, review) by calling other AI CLIs non-interactively, with the current agent as lead. Use when the user asks to run a task "qua đội agent", "pipeline", "S/M/L", or wants several AIs to check each other's work.
+description: "Default process for any sizeable code change, run through a cross-vendor agent team (spec, critique, tests, code, review) with the current agent as lead. Use it on your own, without being asked and before exploring or editing the code, when the user wants a new feature, module, endpoint or integration, a fix or change to business logic, a refactor across several files, or anything touching data, permissions or money (\"thêm tính năng\", \"viết module\", \"sửa logic\", \"bắt đầu code\", \"implement\", \"build\"). Also when the user says \"qua đội agent\", \"pipeline\", \"S/M/L\" or wants several AIs to check each other. Not for small direct edits: view or layout tweaks, wording or style changes, a one-line fix, a snippet, or questions about code."
 ---
 
 # Team code: workflow `code`
@@ -11,6 +11,7 @@ Why non-interactive: a print/exec call ends with an exit code and a result file,
 
 ## Process rules specific to coding
 
+- When you start this workflow without being asked, say so in one line (level and why) so the user can stop it. Pick the level from `code.json`; if the task turns out to be a small direct edit, leave the workflow and just do it.
 - Business decisions always belong to the user. The `grill` step uses the `grilling` skill: one question at a time, each with a recommended answer. The approved `spec.md` is the only gate; after it, phase B (tests -> code -> review) runs without stops, except a business question the spec does not answer or the engine's stop (exit 1).
 - If an S task turns out to need a business decision, move it to M.
 - Tiny UI tweaks (a label, a colour, spacing) do not need this workflow: do them directly. UI-heavy work (several screens, a new layout): run `coder` with `--vendor agy --reason "multi-screen UI"`; this is an assumption to check against `kit.py report` data, and agy has no permission flags, so review its diff closely.
