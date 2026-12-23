@@ -9,7 +9,7 @@ import tokenize
 from pathlib import Path
 
 COLOUR = re.compile(r"\x1b\[[0-9;]*m")
-PROBLEM = re.compile(r"(\S.*?)(?::(\d+)(?::\d+)?:|\((\d+),\d+\):)\s*(.*)")
+PLACE = re.compile(r"(?::(\d+)(?::\d+)?:|\((\d+),\d+\):)")  # after the path: ':line:', ':line:col:' or '(line,col):'
 UNDER_PATH = re.compile(r"\s+(\d+):\d+\s+(\S.*)")  # ESLint: the path is on a line of its own above
 REASON = re.compile(r"\bAC[ -]?\d+\b|\b(?:actor|bug|mutant)s?[ \t]*:[ \t]*\S", re.I)
 NO_ANSWER = {"", "-", "?", "tbd", "n/a"}
@@ -45,9 +45,10 @@ def problems(text, resolve):
     """[(file, line, text)] in linter output. resolve(name) gives the file's name in the repo, or None when it is no file there."""
     out, above = [], None
     for ln in COLOUR.sub("", text).splitlines():
-        hit, under = PROBLEM.match(ln), UNDER_PATH.match(ln)
-        if hit and resolve(hit[1]):
-            out.append((resolve(hit[1]), int(hit[2] or hit[3]), ln.strip()))
+        hit = next((m for m in PLACE.finditer(ln) if m.start() and resolve(ln[:m.start()])), None)  # a path may hold ':20:' itself
+        under = UNDER_PATH.match(ln)
+        if hit:
+            out.append((resolve(ln[:hit.start()]), int(hit[1] or hit[2]), ln.strip()))
         elif under and above:
             out.append((above, int(under[1]), "%s:%s" % (above, ln.strip())))
         elif ln.strip():
@@ -56,10 +57,23 @@ def problems(text, resolve):
 
 
 def answered(asked):
-    """Number of table rows below the header whose last cell is an answer."""
-    rows = [re.split(r"(?<!\\)\|", re.sub(r"^\||\|$", "", ln.strip())) for ln in asked.splitlines() if ln.strip().startswith("|")]
-    rows = [r for r in rows if not all(re.fullmatch(r"\s*:?-+:?\s*", c) for c in r)]
-    return sum(len(r) >= len(rows[0]) and r[-1].strip(" \t*_`").lower() not in NO_ANSWER for r in rows[1:])
+    """Number of table rows below a header whose last cell is an answer."""
+    count, header = 0, None
+    for ln in asked.splitlines():
+        if not ln.strip().startswith("|"):
+            header = None  # the next table has a header of its own
+            continue
+        row = re.split(r"(?<!\\)\|", re.sub(r"^\||\|$", "", ln.strip()))
+        if header is None:
+            header = row
+        elif not all(re.fullmatch(r"\s*:?-+:?\s*", c) for c in row):
+            count += len(row) >= len(header) and row[-1].strip(" \t*_`").lower() not in NO_ANSWER
+    return count
+
+
+def is_fixture(decorator):
+    d = decorator.func if isinstance(decorator, ast.Call) else decorator
+    return getattr(d, "attr", getattr(d, "id", None)) == "fixture"
 
 
 def tests_in(source):
@@ -71,7 +85,7 @@ def tests_in(source):
             if isinstance(n, ast.ClassDef):
                 walk(n.body, prefix + n.name + ".")
             elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                if n.name.startswith("test") and not any("fixture" in ast.dump(d) for d in n.decorator_list):
+                if n.name.startswith("test") and not any(map(is_fixture, n.decorator_list)):
                     out[prefix + n.name] = n
             else:  # if, try, with
                 for part in ("body", "orelse", "finalbody"):
@@ -87,10 +101,14 @@ def body_of(node):
 
 
 def reason_text(node, comments):
-    """Docstring, comments inside the test, and the comment lines directly above it."""
+    """Docstring, comments inside the test (its last lines included), and the comment lines directly above it.
+    comments: {line: (text, column when the line holds nothing else, else None)}"""
     first = min([node.lineno] + [d.lineno for d in node.decorator_list])
-    text = [ast.get_docstring(node) or ""] + [c for n, (c, _) in comments.items() if first <= n <= node.end_lineno]
-    while comments.get(first - 1, ("", False))[1]:
+    end = node.end_lineno
+    while (comments.get(end + 1, ("", None))[1] or 0) > node.col_offset:
+        end += 1
+    text = [ast.get_docstring(node) or ""] + [c for n, (c, _) in comments.items() if first <= n <= end]
+    while comments.get(first - 1, ("", None))[1] is not None:
         first -= 1
         text.append(comments[first][0])
     return "\n".join(text)
@@ -108,7 +126,7 @@ def without_reason(now, before):
     for name, source in sorted(now.items()):
         try:
             tests = tests_in(source)
-            comments = {t.start[0]: (t.string, not t.line[:t.start[1]].strip()) for t in tokenize.tokenize(io.BytesIO(source).readline)
+            comments = {t.start[0]: (t.string, None if t.line[:t.start[1]].strip() else t.start[1]) for t in tokenize.tokenize(io.BytesIO(source).readline)
                         if t.type == tokenize.COMMENT}
         except (SyntaxError, ValueError, tokenize.TokenError):
             broken.append(name)

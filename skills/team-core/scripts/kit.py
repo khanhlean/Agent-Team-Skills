@@ -1618,7 +1618,7 @@ def cmd_lint(a, cfg):
         new += [x[2] for x in fresh]
         if rc == "timeout":
             stop.append("%s: timeout" % tool)
-        elif not found or not a.cmd_line and rc != 1:  # 1 = problems found, for every linter this file knows
+        elif not found or rc < 0 or rc > 125 or not a.cmd_line and rc != 1:  # above 125: killed or not started. 1 = problems found, for the linters known here
             print("\n".join(text.splitlines()[-30:]))
             stop.append("%s failed (exit %s) and its output cannot be trusted: the command did not run, or prints no 'file:line: text'" % (tool, rc))
     missing = tests_without_reason(cfg, wf, root, task, a.base)[0]
@@ -1980,6 +1980,8 @@ def cmd_log(a, cfg):
     wf, step = get_step(cfg, a.workflow, a.step)
     task = Path(a.task_dir).resolve()
     task.mkdir(parents=True, exist_ok=True)
+    if not a.reason.strip():
+        raise KitError("--reason is empty")
     entry = dict(step=step["id"], role=step.get("role"), level=a.level, status=a.status, reason=a.reason)
     if a.status == "ok":
         if "role" not in step:
