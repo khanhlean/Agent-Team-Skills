@@ -1759,6 +1759,7 @@ def cmd_lint(a, cfg):
     real, log, start, tree = root.resolve(), state_dir(task) / "lint.log", time.time(), tree_id(root, task, a.base)
     changed = sorted(n for n, sha in changes(root, task, a.base).items() if sha and (root / n).is_file())
     names = [os.path.relpath(real / n, workdir) for n in changed]
+    touched = set(changed)
 
     def resolve(name):
         p = os.path.join(workdir, name)
@@ -1781,7 +1782,7 @@ def cmd_lint(a, cfg):
         rc = run_shell(cmd, workdir, log, cfg["policy"]["timeout_minutes"] * 60)
         text = log.read_text(encoding="utf-8", errors="replace")
         found = static_checks.problems(text, resolve)
-        fresh = [x for x in found if x[0] in changed and x[1] in added(x[0])]
+        fresh = [x for x in found if x[0] in touched and x[1] in added(x[0])]
         older += len(found) - len(fresh)
         if rc == 0:
             continue
