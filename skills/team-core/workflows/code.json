@@ -2,10 +2,10 @@
   "name": "code",
   "description": "Tested code changes, TDD: (diagnose) -> spec -> critique -> tests -> code -> mutation -> (break) -> review -> (security). Framework-agnostic: framework knowledge lives in stacks/, environment details in the team-code skill.",
   "levels": {
-    "XS": "Small fix with a known cause: 1 module, ~30 changed lines or fewer, no new field/model, no migration, no data fix, nothing touching permissions, multi-company or money.",
-    "S": "Small feature or fix with clear requirements and no open business question: 1 module, new fields allowed, no migration, no data fix, nothing touching permissions, multi-company or money.",
+    "XS": "Small fix with a known cause: 1 module, ~30 changed lines or fewer, no new field/model, no migration, no data fix, no high-risk change (see L); only reading or displaying such data is fine.",
+    "S": "Small feature or fix with clear requirements and no open business question: 1 module, new fields allowed, no migration, no data fix, no high-risk change (see L); only reading or displaying such data is fine.",
     "M": "Ordinary feature or business-logic bug with business points to settle with the user, or tests only.",
-    "L": "Touches money, permissions, multi-company, existing data or an external integration, within one module.",
+    "L": "High-risk change within one module: changes how money is calculated or recorded, access rights (including letting one company see or change another's data) or existing records; shows users sensitive data the owner has not approved; or adds or changes an external integration.",
     "XL": "Several modules, a migration, or a new architecture."
   },
   "effort": {"XS": "low", "S": "low", "M": "medium", "L": "high", "XL": "high"},

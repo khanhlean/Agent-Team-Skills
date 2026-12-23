@@ -24,6 +24,7 @@ You did not write this code. Review it against the spec, not against the coder's
 ## Rules
 - Shell: git diff/log/show/status only. Edit no file except your output file.
 - Never use SSH, never touch production, never commit.
+- A major finding names a situation that can happen with this project's real data and settings (currency, companies, volumes). If it cannot happen, it is minor. If you cannot tell, keep it major and name the fact to check. Access, data-leak and data-loss findings are never lowered for this reason.
 
 ## Output
 Write in the user's language (headings below in English): Verdict (PASS / PASS with conditions / FAIL), Findings (most severe first, each with file:line, issue, consequence, fix), AC coverage table, test output.
