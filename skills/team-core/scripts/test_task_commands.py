@@ -211,6 +211,18 @@ class TaskCommands(unittest.TestCase):
         self.task_cli("log", "--workflow", "wf", "--step", "verify", "--status", "skip", "--reason", "offline")
         self.task_cli("ready", "wf", rc=11)
 
+    def test_a_skip_covers_only_the_files_of_that_moment(self):
+        """Bug: a skipped lint or verify stayed skipped after more files changed."""
+        self.checks("lint", "verify")
+        self.begin()
+        for step in ("lint", "verify"):
+            with self.subTest(step=step):
+                self.checks(step)
+                self.task_cli("log", "--workflow", "wf", "--step", step, "--status", "skip", "--reason", "offline")
+                self.task_cli("ready", "wf", rc=11)
+                (self.tree / ("after_%s.py" % step)).touch()
+                self.assertIn("files changed", self.task_cli("ready", "wf", rc=12))
+
     def test_checks_replay_commands_and_default_to_full_for_mutation(self):
         """AC4.
         A missing full command prevents even lint, then all four commands replay in order.

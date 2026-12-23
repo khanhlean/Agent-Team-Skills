@@ -23,7 +23,7 @@ Turn a fuzzy plan into decisions the user has explicitly made.
 
 ## Stopping
 
-Stop when every point has an answer or a default the user accepted, or the user says stop. The list decides, not a number. A workflow may set a range (`team-code` size S: 1 to 3): ask the most expensive ones; if more are open, the task is bigger than its size. Nothing open but an answer is needed: ask about the assumption that would cost most if wrong.
+Stop when every point has an answer or a default the user accepted, or the user says stop. The list decides, not a number. A workflow may set a range (`team-code` size S: 1 to 3 questions): ask the most expensive ones; if more are open, the task is bigger than its size. Nothing open but an answer is needed: ask about the assumption that would cost most if wrong.
 
 ## Output
 
