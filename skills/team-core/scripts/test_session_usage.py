@@ -64,6 +64,7 @@ class SessionUsage(unittest.TestCase):
         self.assertIn("Total, 2 runs", out)
         self.assertIn("come from its session", out)
         self.assertNotIn("without token data", out)
+        self.assertNotIn("without a list price", out)
 
     def test_other_leads_stay_without_numbers(self):
         """Bug: a guess or a zero must not stand where nothing is known."""
