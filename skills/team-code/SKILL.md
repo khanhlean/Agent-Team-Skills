@@ -12,7 +12,7 @@ Why non-interactive: a print/exec call ends with an exit code and a result file,
 ## Process rules specific to coding
 
 - When you start this workflow without being asked, say so in one line (level and why) so the user can stop it. Pick the level from `code.json`; if the task turns out to be a small direct edit, leave the workflow and just do it.
-- Business decisions always belong to the user. The `grill` step uses the `grilling` skill: one question at a time, each with a recommended answer. The approved `spec.md` is the only gate; after it, phase B (tests -> code -> review) runs without stops, except a business question the spec does not answer or the engine's stop (exit 1, or 11 at the rework limit).
+- Business decisions always belong to the user. The `grill` step uses the `grilling` skill: one question at a time, each with a recommended answer, and the engine refuses to start the tests without its `decisions.md`. In XS and S, list the defaults you chose in the plan so the user can object. The approved `spec.md` is the only gate; after it, phase B (tests -> code -> review) runs without stops, except a business question the spec does not answer or the engine's stop (exit 1, or 11 at the rework limit).
 - **Size:** when unsure between two sizes, take the smaller one, except that money, permissions, multi-company or existing data always means L or above. If a risk or a business question shows up on the way, move up: run only the steps the new size adds, keep what is done. The approval gate exists from M up; in XS and S, one "ok" on the plan (S: with its short spec) is enough.
 - **Rework rounds** cost as much as the first round, so keep them few and small. The engine allows 1 for XS, S and M, and 2 for L and XL (`rework` in `code.json`); after that `kit.py run` exits 11.
   - Wait for the full suite, the review and the security review (when it runs), then fix everything in one round. Only blocker and major findings or red tests start a round; put minor ones in the report.
@@ -29,7 +29,7 @@ Why non-interactive: a print/exec call ends with an exit code and a result file,
 - Task folder (`--task-dir`): `plans/<project>/<task>/` inside the worktree. Keep it out of what you bring back.
 - Read the repo's `AGENTS.md`/`CLAUDE.md` before creating the worktree: test command, test-environment rules (e.g. a container that only mounts some paths).
 - Framework-specific setup (e.g. Odoo conf and fast test flags) is in the stack's `## lead` notes, printed by `kit.py plan ... --workdir <W>`; the engine detects the stack from the workdir.
-- Workers do not run the full suite; you do (a full run can take minutes). Give them the narrow test command in the context.
+- Workers do not run the full suite; you do, through `kit.py check code red|green` so the result is recorded (a full run can take minutes). Give them the narrow test command in the context.
 
 ## Bring back and report
 
@@ -37,7 +37,7 @@ Why non-interactive: a print/exec call ends with an exit code and a result file,
 - In the worktree `git add -A <paths>` (workers create files at any step), then `git diff --cached --binary <base>` -> in the main checkout `git apply --check` -> `git apply`; confirm with `diff -rq` between the two module folders, run the test command there, `git add` the changed paths. Do not commit unless the user says so.
 - Once the main checkout is green, remove the worktree, its branch and the per-task conf (`git worktree remove --force`, `git branch -D`, `rm`).
 - Close the item in the module's PLAN/README if the repo uses them.
-- Report: level, the `kit.py report` output unchanged (tokens, time and cost per run), test result, review and security verdicts with findings, what is staged, what is left. The user wants time and cost at the end of every run.
+- Report: level, the `kit.py ready` answer with its reasons, the `kit.py report` output unchanged (tokens, time and cost per run), test result, review and security verdicts with findings, what is staged, what is left. The user wants time and cost at the end of every run.
 
 ## Limits (known, 2026-12-18)
 

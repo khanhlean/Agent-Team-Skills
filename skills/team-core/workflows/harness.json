@@ -9,6 +9,7 @@
   "effort": {"S": "low", "M": "medium", "L": "high"},
   "steps": [
     {"id": "define", "lead": "Write harness_spec.md: the behaviour to measure (skill triggering | memory writes | rule X), metrics (trigger rate, false trigger rate, compliance rate), a safe way to measure (skills: scripts/trigger_eval.py, read tools + Skill only, no MCP, no saved sessions), repetitions per case (default 2, S: 1), cost budget, limits of the measurement (first turn only, no Bash/MCP)."},
+    {"id": "clarify", "lead": "Settle the open points with the user through the grilling skill before anything is built: the behaviour that counts as right, how much false triggering is acceptable, which layers may be changed, cost budget. One question at a time, each with a recommended answer. Write decisions.md (sections Asked and Defaults); the user confirms the defaults even when there was nothing to ask.", "needs": ["decisions.md"], "levels": ["M", "L"], "gate": "user"},
     {"id": "cases", "role": "eval_designer", "output": "cases_plan.md", "levels": ["M", "L"]},
     {"id": "baseline", "lead": "Check frontmatter first (scripts/check_skills.py). Measure against the actually installed version (~/.claude/skills), save results + summary + CLI and model versions. Record the list of loaded skills (init event): an expected skill missing from it is a loading bug, fix it before measuring further."},
     {"id": "diagnose", "role": "harness_engineer", "output": "diagnosis.md"},

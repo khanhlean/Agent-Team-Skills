@@ -9,6 +9,7 @@
   "effort": {"S": "low", "M": "medium", "L": "high"},
   "steps": [
     {"id": "brief", "lead": "Write brief.md: the reader (role, technical level, link to their profile in the knowledge base if any), what they must do/decide after reading, structure (board: Hook -> Evidence -> Business impact -> Recommendation; non-IT staff: numbered steps), length, deadline, allowed data sources, voice (the user's writing-style guide / team guidelines)."},
+    {"id": "clarify", "lead": "Settle the open points with the user through the grilling skill before anything is built: the reader and what they already know, the decision wanted, what must not be said, deadline, which numbers may be used. One question at a time, each with a recommended answer. Write decisions.md (sections Asked and Defaults); the user confirms the defaults even when there was nothing to ask.", "needs": ["decisions.md"], "levels": ["M", "L"], "gate": "user"},
     {"id": "research", "lead": "Collect sourced facts into facts.md: every figure/claim has a source (document, system, date checked), separating fact / inference / assumption. For Internet lookups use the research skill and record versions and dates. Missing data is marked 'To be supplied', never estimated.", "levels": ["M", "L"]},
     {"id": "draft", "lead": "Write the draft from the brief and facts.md in the user's voice from the start, self-checking against the 'sounds like AI' list in the writing-style guide. Save draft.md."},
     {"id": "critique", "role": "doc_critic", "output": "critique.md", "levels": ["M", "L"]},

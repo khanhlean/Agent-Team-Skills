@@ -10,23 +10,25 @@
   },
   "effort": {"XS": "low", "S": "low", "M": "medium", "L": "high", "XL": "high"},
   "rework": {"step": "code", "max": {"XS": 1, "S": 1, "M": 1, "L": 2, "XL": 2}},
+  "floor": {"level": "L", "paths": ["*migrations/*"], "diff_regex": []},
+  "auto_merge": ["XS", "S", "M"],
   "steps": [
     {"id": "diagnose", "role": "debugger", "output": "diagnosis.md",
      "when": {"ask_user": "The bug's cause is unclear: let the debugger find the root cause and write a reproducing test before the spec?"}},
-    {"id": "spec", "lead": "Write a draft spec into spec.md. S: a few lines (goal, acceptance criteria, out of scope), shown together with the plan so one ok covers both; an open business question means M. M: short. L/XL: complete, with numbered acceptance criteria.", "levels": ["S", "M", "L", "XL"]},
+    {"id": "spec", "lead": "Write a draft spec into spec.md. S: a few lines (goal, acceptance criteria, out of scope), shown together with the plan and the defaults you chose, so one ok covers all three; an open business question means M. M: short. L/XL: complete, with numbered acceptance criteria.", "levels": ["S", "M", "L", "XL"]},
     {"id": "spec_critique", "role": "spec_critic", "output": "spec_critique.md", "levels": ["L", "XL"]},
     {"id": "architecture", "role": "architect_reviewer", "output": "architecture_review.md", "levels": ["XL"]},
-    {"id": "grill", "lead": "Interview the user with the grilling skill: the critic's/architect's questions plus the lead's open points, one question at a time, each with a recommended answer. Save the approved spec to spec.md.", "levels": ["M", "L", "XL"], "gate": "user"},
+    {"id": "grill", "lead": "Interview the user with the grilling skill: the critic's/architect's questions plus the lead's open points, one question at a time, each with a recommended answer. Write decisions.md (sections Asked and Defaults); the user confirms the defaults even when there was nothing to ask. Save the approved spec to spec.md.", "needs": ["spec.md", "decisions.md"], "levels": ["M", "L", "XL"], "gate": "user"},
     {"id": "tests", "role": "test_writer", "output": "tests_report.md", "levels": ["M", "L", "XL"]},
-    {"id": "red", "lead": "Run the tests in the worktree and confirm the new tests FAIL for the right reason (missing behaviour, not an import/syntax error).", "levels": ["M", "L", "XL"]},
+    {"id": "red", "check": "red", "lead": "Run the tests with 'kit.py check code red' and confirm the new tests FAIL for the right reason (missing behaviour, not an import/syntax error).", "levels": ["M", "L", "XL"]},
     {"id": "code", "role": "coder", "output": "code_report.md"},
-    {"id": "green", "lead": "Run the full test command in the worktree. If red, fix it in a rework round (rules and limit in the team-code skill)."},
-    {"id": "review", "role": "code_reviewer", "output": "review.md"},
+    {"id": "green", "check": "green", "lead": "Run the full test command with 'kit.py check code green'. If red, fix it in a rework round (rules and limit in the team-code skill)."},
+    {"id": "review", "role": "code_reviewer", "output": "review.md", "fresh": true},
     {"id": "security", "role": "security_reviewer", "output": "security_review.md", "always_levels": ["L", "XL"],
      "when": {
        "paths": ["*security/*", "*auth*", "*permission*", "*controllers/*", "*.env*", "*docker-compose*", "*Dockerfile*"],
        "diff_regex": ["^\\+.*csrf\\w*\\s*[=:]\\s*(False|false)", "^\\+.*\\.execute\\(", "^\\+.*\\beval\\(", "^\\+.*(password|secret|token|api_key)\\s*[=:]"]
      }},
-    {"id": "bring_back", "lead": "Bring the change back to the main checkout, re-run the tests, clean up the worktree, report with 'kit.py report' (see the team-code skill)."}
+    {"id": "bring_back", "lead": "Run 'kit.py ready code' in the worktree and put its answer in the report. Bring the change back to the main checkout, re-run the tests, clean up the worktree, report with 'kit.py report' (see the team-code skill)."}
   ]
 }

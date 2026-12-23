@@ -9,6 +9,8 @@
   python kit.py run --role security_reviewer --effort high --workdir W --task-dir T --context C --lead claude
   python kit.py log --task-dir T --workflow code --step code --vendor claude --lead claude
                 [--status ok|skip] --reason "..."
+  python kit.py check code green --level M --workdir W --task-dir T --base REF --cmd "<test command>"   (red|green, run by the engine)
+  python kit.py ready code --level M --workdir W --task-dir T --base REF   (may this change merge? never merges itself)
   python kit.py report --task-dir T
   python kit.py score --workflow code --step review --role code_reviewer --stack odoo --level M
                 --subject-vendor codex --subject-model gpt-x --judge-vendor agy --judge-model gemini-x
@@ -23,7 +25,8 @@ Environment:
   TEAM_CORE_MACHINE  machine id seed for score rows (fallback: AI_SETUP_MACHINE, then hostname+MAC)
   TEAM_CORE_STATE    per-task log/state root (default: ~/.team-core/state; legacy AI_SETUP_STATE also read)
 
-Exit: 0 ok | 1 step failed after the allowed attempts | 2 config/argument error | 10 skipped (condition not met) | 11 needs user approval.
+Exit: 0 ok | 1 step failed after the allowed attempts | 2 config/argument error | 10 skipped (condition not met) | 11 needs user approval |
+12 a gate failed or is missing (FAIL verdict, wrong red/green, locked test changed, read-only role edited files, questions not answered).
 Standard library only (Python 3.8+).
 """
 import argparse
@@ -47,7 +50,15 @@ ACCESS = ("read-only", "write-tests", "write-code")
 EFFORTS = ("low", "medium", "high")
 WHEN_KEYS = {"paths", "diff_regex", "ask_user"}
 TOKEN_KEYS = ("new", "cached", "out")
-EXIT_FAIL, EXIT_USAGE, EXIT_SKIP, EXIT_ASK = 1, 2, 10, 11
+EXIT_FAIL, EXIT_USAGE, EXIT_SKIP, EXIT_ASK, EXIT_BLOCKED = 1, 2, 10, 11, 12
+CHECKS = ("red", "green")
+TEST_GLOBS = ("tests/*", "*/tests/*", "test/*", "*/test/*", "test_*.py", "*/test_*.py", "*_test.*", "*.test.*", "*.spec.*",
+              "eval/*", "*/eval/*", "checks/*", "*/checks/*")
+SKIP_MARK = re.compile(r"@[\w.]*(?:skip\w*|xfail|expectedFailure)\b|\b(?:skip|xfail)\(|\bskipTest\(|\bSkipTest\b|\b(?:xit|xtest|xdescribe)\(")
+NO_TESTS = re.compile(r"\bRan 0 tests\b|\bno tests ran\b|\bcollected 0 items\b|\bof 0 tests\b", re.I)
+SOME_TESTS = re.compile(r"\bRan [1-9]\d* tests?\b|\b[1-9]\d* (?:passed|passing)\b|\bof [1-9]\d* tests\b|^# pass [1-9]|^ok\s+\S+\s+[\d.]+s", re.M)
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # git's id for "no files": the base of a repo without a commit
+CACHE_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -129,6 +140,16 @@ def as_list(v):
 
 # ---------- validate ----------
 
+def bad_regex(where, cond):
+    errs = []
+    for rx in cond.get("diff_regex") or []:
+        try:
+            re.compile(rx)
+        except re.error as e:
+            errs.append(where + "invalid diff_regex %r: %s" % (rx, e))
+    return errs
+
+
 def validate(cfg):
     errs = []
     roles, vendors = cfg["roles"], cfg["vendors"]
@@ -153,6 +174,8 @@ def validate(cfg):
             errs.append(w + "must_differ_from requires >= 2 vendors")
         if not r["body"].strip():
             errs.append(w + "empty body")
+        if r.get("verdict") and "VERDICT:" not in r["body"]:
+            errs.append(w + "verdict: true, but the body does not ask for a VERDICT: line")
     for name, v in vendors.items():
         w = "vendor %s: " % name
         cmd = v.get("cmd") or []
@@ -204,6 +227,10 @@ def validate(cfg):
                     errs.append(ws + "role step must have output")
             errs += [ws + "unknown level: %s" % lv for lv in (s.get("levels") or []) + (s.get("always_levels") or [])
                      if lv not in levels]
+            if "check" in s and (s["check"] not in CHECKS or "lead" not in s):
+                errs.append(ws + "check must be one of %s, on a lead step" % (CHECKS,))
+            if "needs" in s and ("lead" not in s or not isinstance(s["needs"], list) or not s["needs"]):
+                errs.append(ws + "needs must be a non-empty list of files, on a lead step")
             when = s.get("when") or {}
             errs += [ws + "when has unknown key: %s" % k for k in set(when) - WHEN_KEYS]
             for rx in when.get("diff_regex") or []:
@@ -213,6 +240,11 @@ def validate(cfg):
                     errs.append(ws + "invalid diff_regex %r: %s" % (rx, e))
         if not ids:
             errs.append(w + "no steps")
+        errs += [w + "auto_merge has unknown level: %s" % lv for lv in wf.get("auto_merge") or [] if lv not in levels]
+        if wf.get("floor") is not None:
+            if wf["floor"].get("level") not in levels:
+                errs.append(w + "floor.level must be a level of the workflow")
+            errs += bad_regex(w + "floor: ", wf["floor"])
         rework = wf.get("rework")
         if rework is not None:
             roles_of = {s.get("id"): s.get("role") for s in wf.get("steps") or []}
@@ -232,6 +264,7 @@ def validate(cfg):
         else:
             errs += [w + "section '## %s' is not all, lead or a role name" % h for h in s["notes"]
                      if h not in ("all", "lead") and h not in roles]
+        errs += bad_regex(w + "floor: ", s.get("floor") or {})
         for rname, cond in (s.get("when") or {}).items():
             if rname not in roles:
                 errs.append(w + "when points to unknown role: %s" % rname)
@@ -381,8 +414,8 @@ def condition(step, workdir, base, approved):
         return "run"
     if not base:
         raise KitError("step %s has diff conditions, --base is required" % step["id"])
-    untracked = [n for n in git(workdir, "ls-files", "--others", "--exclude-standard").splitlines() if n]
-    names = [n for n in git(workdir, "diff", "--name-only", base).splitlines() if n] + untracked
+    untracked = [n for n in git(workdir, "ls-files", "--others", "--exclude-standard", "-z").split("\0") if n]
+    names = [n for n in git(workdir, "diff", "--name-only", "-z", base).split("\0") if n] + untracked
     if any(fnmatch.fnmatch(n, p) for n in names for p in pats):
         return "run"
     if rxs:
@@ -395,6 +428,154 @@ def condition(step, workdir, base, approved):
         if any(re.search(rx, text, re.M) for rx in rxs):
             return "run"
     return "skip"
+
+
+# ---------- gates: what the worktree looks like, and what a step was allowed to change ----------
+
+def git_root(workdir):
+    """Top folder of the repo that holds workdir, or None (no git: no lock, no fingerprint)."""
+    try:
+        return Path(git(workdir, "rev-parse", "--show-toplevel").strip())
+    except (KitError, OSError):
+        return None
+
+
+def head_of(root):
+    try:
+        return git(root, "rev-parse", "--verify", "-q", "HEAD").strip()
+    except KitError:
+        return None
+
+
+def new_files(root, task):
+    """Untracked files that git does not ignore, without tool caches."""
+    return [n for n in git_names(root, task, "ls-files", "--others", "--exclude-standard", "-z") if not CACHE_DIRS & set(n.split("/"))]
+
+
+def git_names(root, task, *args):
+    """Repo-relative paths printed by a git command run with -z, without the task folder."""
+    try:
+        inside = Path(task).resolve().relative_to(root.resolve()).as_posix() + "/"
+    except ValueError:
+        inside = None
+    return [n for n in git(root, *args).split("\0") if n and not (inside and n.startswith(inside))]
+
+
+def file_sha(path):
+    try:
+        return hashlib.sha256(os.readlink(path).encode() if path.is_symlink() else path.read_bytes()).hexdigest()
+    except OSError:  # deleted, or a folder (submodule)
+        return None
+
+
+def changes(root, task, base):
+    """{path: content hash or None} for every file that differs from base, committed or not, new files included."""
+    names = git_names(root, task, "diff", "--name-only", "--no-renames", "-z", base)
+    names += new_files(root, task)
+    return {n: file_sha(root / n) for n in names}
+
+
+def tree_id(root, task, base):
+    """Fingerprint of the change against base. Committing the same content keeps it the same."""
+    if not root:
+        return None
+    return hashlib.sha256(json.dumps(sorted(changes(root, task, base or head_of(root) or EMPTY_TREE).items())).encode()).hexdigest()[:16]
+
+
+def is_test(name, cfg):
+    return any(fnmatch.fnmatch(name, g) for g in cfg["policy"].get("test_globs") or TEST_GLOBS)
+
+
+def lock_path(task):
+    return state_dir(task) / "test_lock.json"
+
+
+def read_lock(task):
+    return read_json(lock_path(task)) if lock_path(task).is_file() else {}
+
+
+def lock_tests(cfg, root, task):
+    """Remember every test file not locked yet. Unchanged files point to the commit that holds them; others keep their text."""
+    lock, head = read_lock(task), head_of(root)
+    dirty = changes(root, task, head or EMPTY_TREE)
+    for n in git_names(root, task, "ls-files", "-z") + new_files(root, task):
+        if n in lock or not is_test(n, cfg) or not (root / n).is_file():
+            continue
+        lock[n] = {"sha": file_sha(root / n)}
+        if n in dirty:
+            lock[n]["text"] = (root / n).read_text(encoding="utf-8", errors="replace")
+        else:
+            lock[n]["rev"] = head
+    lock_path(task).write_text(json.dumps(lock), encoding="utf-8")
+
+
+def skip_marks(text):
+    return sum(len(SKIP_MARK.findall(ln)) for ln in text.splitlines() if not ln.lstrip().startswith(("#", "//")))
+
+
+def lock_problems(root, task):
+    """Locked tests that were weakened. Adding lines is allowed; removing or changing one, or adding a skip marker, is not."""
+    out = []
+    for n, e in sorted(read_lock(task).items()):
+        now = file_sha(root / n)
+        if now == e["sha"]:
+            continue
+        if now is None:
+            out.append("%s was deleted" % n)
+            continue
+        old = e["text"] if "text" in e else git(root, "show", "%s:%s" % (e["rev"], n))
+        new = (root / n).read_text(encoding="utf-8", errors="replace")
+        rest = iter(new.splitlines())
+        if not all(line in rest for line in old.splitlines()):
+            out.append("%s: existing lines were changed or removed" % n)
+        elif skip_marks(new) > skip_marks(old):
+            out.append("%s: a skip marker was added" % n)
+    return out
+
+
+def steps_at(wf, level):
+    return [s for s in wf["steps"] if level in s.get("levels", [level])]
+
+
+def has_test_writer(cfg, wf, level):
+    """True when this size has a role that writes the tests, so the coder has no reason to change them."""
+    return any(cfg["roles"][s["role"]]["access"] == "write-tests" and not s.get("when") for s in steps_at(wf, level) if "role" in s)
+
+
+def missing_answers(wf, step, level, task):
+    """Problems with the files that the question steps before this step must leave behind."""
+    out = []
+    for s in steps_at(wf, level):
+        if s["id"] == step["id"]:
+            break
+        for name in s.get("needs") or []:
+            p = Path(task) / name
+            text = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
+            if not text.strip():
+                out.append("step %s: %s is missing" % (s["id"], name))
+            elif name == "decisions.md" and not all(re.search(r"^#+ *%s\b" % h, text, re.M) for h in ("Asked", "Defaults")):
+                out.append("step %s: decisions.md needs the sections '## Asked' and '## Defaults'" % s["id"])
+    return out
+
+
+def below_floor(cfg, wf, level, stacks, workdir, base):
+    """The level the diff needs when it is higher than the declared one, else None."""
+    floor, order = wf.get("floor"), list(wf["levels"])
+    if not floor or level not in order or order.index(level) >= order.index(floor["level"]):
+        return None
+    conds = [floor] + [cfg["stacks"][s].get("floor") or {} for s in stacks]
+    when = {k: [x for c in conds for x in c.get(k) or []] for k in ("paths", "diff_regex")}
+    if not when["paths"] and not when["diff_regex"]:
+        return None
+    return floor["level"] if condition({"id": "floor", "when": when}, workdir, base, True) == "run" else None
+
+
+def read_verdict(path):
+    """PASS | CONDITIONS | FAIL when the last non-empty line of a result file is the 'VERDICT:' line, else None. Bold and
+    backticks around it are fine; a quote, a bullet or extra words are not."""
+    lines = [ln.strip(" \t*_`") for ln in Path(path).read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+    hit = re.fullmatch(r"VERDICT:[\s*_`]*(PASS|CONDITIONS|FAIL)", lines[-1]) if lines else None
+    return hit.group(1) if hit else None
 
 
 # ---------- log ----------
@@ -1030,7 +1211,10 @@ def cmd_plan(a, cfg):
         when = {} if a.level in (s.get("always_levels") or []) else s.get("when") or {}
         cond = "; ".join("%s=%s" % (k, when[k]) for k in sorted(when))
         if "lead" in s:
-            print("%d. %s [lead]%s %s" % (n, s["id"], " [gate:%s]" % s["gate"] if s.get("gate") else "", s["lead"]))
+            marks = [" [gate:%s]" % s["gate"]] if s.get("gate") else []
+            marks += [" [kit.py check: %s]" % s["check"]] if s.get("check") else []
+            marks += [" [must leave: %s]" % ", ".join(s["needs"])] if s.get("needs") else []
+            print("%d. %s [lead]%s %s" % (n, s["id"], "".join(marks), s["lead"]))
             continue
         try:
             vs = candidates(cfg, s["role"], [], a.lead, same_ok=bool(cfg["policy"].get("same_vendor_fallback")))
@@ -1043,6 +1227,156 @@ def cmd_plan(a, cfg):
                                                        "\n     condition: " + cond if cond else ""))
     print("Note: the actual vendor also depends on must_differ_from against the task log.")
     return 0
+
+
+def after_run(cfg, role, root, task, head, before, tracked, out, strict, ok, a):
+    """What the engine checks after every attempt -> (fields for the log, reasons to stop). A failed attempt: access only."""
+    gate, stop = {}, []
+    if ok and role.get("verdict"):
+        gate["verdict"] = read_verdict(out)
+        if gate["verdict"] is None:
+            stop.append("the result has no 'VERDICT: PASS|CONDITIONS|FAIL' line")
+        elif gate["verdict"] == "FAIL":
+            stop.append("verdict FAIL")
+    if not root:
+        return gate, stop
+    now = changes(root, task, head or EMPTY_TREE)
+    touched = sorted(n for n in set(before) | set(now) if before.get(n, "same") != now.get(n, "same"))
+    if head_of(root) != head:
+        touched.append("HEAD (a commit was made)")
+    if role["access"] == "write-tests":
+        tracked = tracked | set(git_names(root, task, "ls-files", "-z"))
+        touched = [n for n in touched if n.startswith("HEAD ") or (n in tracked and not is_test(n, cfg))]
+        if ok and not touched and not a.role and lock_path(task).is_file():
+            lock_path(task).unlink()  # the test writer may change tests: lock them again at the next red check or coder run
+    if role["access"] != "write-code" and touched:
+        gate["touched"] = touched
+        stop.append("role %s (%s) changed: %s. Restore these files and rerun the step" % (role["name"], role["access"], ", ".join(touched[:10])))
+    if ok and role["access"] == "write-code" and not a.role:
+        bad = lock_problems(root, task)
+        if bad:
+            gate["tests_changed"] = bad
+            print("NOTE: locked tests changed: " + "; ".join(bad))
+            if strict:
+                stop.append("the coder may not change locked tests. Restore them, or let the test writer change them")
+    gate["tree"] = tree_id(root, task, a.base)
+    return gate, stop
+
+
+def cmd_check(a, cfg):
+    """Run the test command here, so red and green are facts in the log instead of the lead's word."""
+    wf, step = get_step(cfg, a.workflow, a.step)
+    if "check" not in step:
+        raise KitError("step %s has no check" % step["id"])
+    if a.level not in wf["levels"]:
+        raise KitError("level %s is not in the workflow" % a.level)
+    task, workdir, want = Path(a.task_dir).resolve(), Path(a.workdir).resolve(), step["check"]
+    task.mkdir(parents=True, exist_ok=True)
+    root, log = git_root(workdir), state_dir(task) / ("%s.check.log" % step["id"])
+    start = time.time()
+    with open(log, "wb") as fh:
+        try:
+            rc = subprocess.run(a.cmd_line, shell=True, cwd=str(workdir), stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
+                                timeout=cfg["policy"]["timeout_minutes"] * 60).returncode
+        except subprocess.TimeoutExpired:
+            rc = "timeout"
+    text = log.read_text(encoding="utf-8", errors="replace")
+    some, none = bool(SOME_TESTS.search(text)), bool(NO_TESTS.search(text))
+    counted = some and not none  # both: one suite ran nothing, a person looks at it
+    if want == "green":
+        why = "exit %s, expected 0" % rc if rc != 0 else "no test ran" if none and not some else None
+    else:
+        why = {0: "the tests pass, expected them to fail", "timeout": "timeout", 126: "command cannot run", 127: "command not found",
+               9009: "command not found"}.get(rc)
+        if rc == 1 and os.name == "nt" and "is not recognized as an internal or external command" in text:
+            why = "command not found"
+    if want == "red" and not why and root:
+        lock_tests(cfg, root, task)
+    append_log(task, step=step["id"], role=None, vendor=None, level=a.level, status="fail" if why else "ok", check=want, exit=rc, counted=counted,
+               cmd=a.cmd_line, seconds=round(time.time() - start), tree=tree_id(root, task, a.base), reason=why)
+    print("\n".join(text.splitlines()[-30:]))
+    print("%s: %s, exit=%s, full output: %s" % ("BLOCKED" if why else "OK", why or want, rc, log))
+    if want == "red" and not why:
+        print("Read the output: the new tests must fail because the behaviour is missing, not because of a typo or a broken import.")
+    return EXIT_BLOCKED if why else 0
+
+
+def cmd_ready(a, cfg):
+    """May this change merge? Reads the log and the files; calls no AI and never merges."""
+    wf = cfg["workflows"].get(a.workflow)
+    if not wf or a.level not in wf["levels"]:
+        raise KitError("no workflow %s with level %s" % (a.workflow, a.level))
+    task, workdir = Path(a.task_dir).resolve(), Path(a.workdir).resolve()
+    root = git_root(workdir)
+    if not root:
+        raise KitError("ready needs a git repo")
+    stacks, log, tree = pick_stack(cfg, workdir, a.stack), read_log(task), tree_id(root, task, a.base)
+    blocked, person, notes = [], [], []
+    code = [i for i, e in enumerate(log) if e.get("status") == "ok" and cfg["roles"].get(e.get("role"), {}).get("access") == "write-code"]
+    writers = {s["id"] for s in steps_at(wf, a.level) if "role" in s and cfg["roles"][s["role"]]["access"] == "write-tests"
+               and not s.get("when")}
+    for step in steps_at(wf, a.level):
+        sid, runs = step["id"], [(i, e) for i, e in enumerate(log) if e.get("step") == step["id"]]
+        i, last = runs[-1] if runs else (None, None)
+        if "lead" in step:
+            blocked += missing_answers({"steps": [step]}, {"id": None}, a.level, task)
+            if not step.get("check"):
+                continue
+            if step["check"] == "red":
+                # the red run must belong to the current tests: after the last test writer, before the code that followed
+                start = max([j for j, e in enumerate(log) if e.get("status") == "ok" and e.get("step") in writers], default=-1)
+                end = next((j for j in code if j > start), len(log))
+                reds = [e for j, e in runs if start < j < end]
+                if reds and reds[-1]["status"] == "skip":
+                    person.append("%s was skipped: %s" % (sid, reds[-1].get("reason")))
+                elif not reds or reds[-1]["status"] != "ok":
+                    blocked.append("%s: no failing test run recorded between the current tests and the code" % sid)
+            elif not last or last["status"] != "ok":
+                blocked.append("%s: no passing test run recorded by 'kit.py check'" % sid)
+            elif last.get("tree") != tree:
+                blocked.append("%s: files changed after the last passing test run" % sid)
+            elif not last.get("counted"):
+                person.append("%s: the output does not show how many tests ran" % sid)
+            continue
+        step = apply_stack(cfg, stacks, step)[0]
+        state = "run" if a.level in (step.get("always_levels") or []) else condition(step, workdir, a.base, False)
+        if state == "skip":
+            continue
+        if last and last["status"] == "skip":
+            if last.get("auto"):
+                blocked.append("%s: skipped earlier, but the diff needs it now" % sid)
+            else:  # declining an optional step is an answer; dropping any other step is for a person to accept
+                (notes if state == "ask" else person).append("%s was skipped: %s" % (sid, last.get("reason")))
+            continue
+        if not last or last["status"] != "ok":
+            (person if state == "ask" else blocked).append("%s: %s" % (sid, "failed" if last else "not run and not logged as skipped"))
+            continue
+        if last.get("touched"):
+            blocked.append("%s: changed files it may not touch" % sid)
+        if last.get("diversity") == "same-vendor":
+            person.append("%s ran on the same vendor as the work it checks" % sid)
+        if cfg["roles"][step["role"]].get("verdict"):
+            if last.get("verdict") not in ("PASS", "CONDITIONS"):
+                blocked.append("%s: verdict %s" % (sid, last.get("verdict") or "missing"))
+            elif last["verdict"] == "CONDITIONS":
+                notes.append("%s passed with minor points, see %s" % (sid, last.get("output")))
+            if last.get("tree") != tree:
+                (blocked if step.get("fresh") else person).append("%s: files changed after this review" % sid)
+    if code and not lock_path(task).is_file():
+        person.append("tests were never locked (code written without 'kit.py check red' or a coder run)")
+    (blocked if has_test_writer(cfg, wf, a.level) else person).extend("test changed after it was locked: " + x for x in lock_problems(root, task))
+    need = below_floor(cfg, wf, a.level, stacks, workdir, a.base)
+    if need:
+        person.append("the diff needs a size of at least %s, it ran as %s" % (need, a.level))
+    if a.level not in (wf.get("auto_merge") or []):
+        person.append("size %s is not in auto_merge of workflow %s" % (a.level, a.workflow))
+    result = "BLOCKED" if blocked else "PERSON" if person else "READY"
+    append_log(task, step="ready", role=None, vendor=None, level=a.level, status=result.lower(), tree=tree, blocked=blocked, person=person)
+    print({"BLOCKED": "BLOCKED: do not merge.", "PERSON": "PERSON: gates passed, a person decides.", "READY": "READY: every gate passed."}[result])
+    for title, items in (("Failed or missing gates", blocked), ("For a person", person), ("Notes", notes)):
+        if items:
+            print("\n%s:\n%s" % (title, "\n".join("- " + x for x in items)))
+    return EXIT_BLOCKED if blocked else EXIT_ASK if person else 0
 
 
 def cmd_run(a, cfg):
@@ -1078,7 +1412,7 @@ def cmd_run(a, cfg):
         print("SKIP: condition of step %s does not match the diff" % step["id"])
         if not a.dry_run:
             task.mkdir(parents=True, exist_ok=True)
-            append_log(task, status="skip", vendor=None, reason="condition not met", **base)
+            append_log(task, status="skip", vendor=None, reason="condition not met", auto=True, **base)
         return EXIT_SKIP
     rework = wf.get("rework") or {}
     if rework.get("step") == step["id"]:
@@ -1093,6 +1427,15 @@ def cmd_run(a, cfg):
     if a.vendor and not a.reason:
         raise KitError("--vendor requires --reason")
     role = cfg["roles"][step["role"]]
+    if not a.role and not a.dry_run:
+        missing = missing_answers(wf, step, a.level, task)
+        if missing:
+            print("BLOCKED: %s. Ask the user first (grilling skill), then rerun." % "; ".join(missing))
+            return EXIT_BLOCKED
+    if not a.role and a.base:
+        need = below_floor(cfg, wf, a.level, stack, workdir, a.base)
+        if need:
+            print("NOTE: the diff touches things that need level %s: at least %s. Move up and run the steps that size adds." % (need, need))
     effort = wf["effort"][a.level]
     out = task / step["output"]
     prompt_file = task / ("%s.prompt.md" % step["id"])
@@ -1121,6 +1464,13 @@ def cmd_run(a, cfg):
     task.mkdir(parents=True, exist_ok=True)
     prompt_file.write_text(full, encoding="utf-8")
     timeout = cfg["policy"]["timeout_minutes"] * 60
+    root = git_root(workdir)
+    strict = not a.role and has_test_writer(cfg, wf, a.level)
+    if root and not a.role and role["access"] == "write-code":
+        lock_tests(cfg, root, task)
+    head = head_of(root) if root else None
+    before = changes(root, task, head or EMPTY_TREE) if root else {}
+    tracked = set(git_names(root, task, "ls-files", "-z")) if root and role["access"] == "write-tests" else set()
     for i, v in enumerate(plan, 1):
         vcfg = cfg["vendors"][v]
         if a.vendor:
@@ -1146,13 +1496,19 @@ def cmd_run(a, cfg):
         secs = round(time.time() - start)
         ok = rc == 0 and out.is_file() and out.stat().st_mtime >= start - 2
         status = "ok" if ok else "fail"
+        gate, blocked_by = after_run(cfg, role, root, task, head, before, tracked, out, strict, ok, a)
         append_log(task, status=status, vendor=v, reason=reason, diversity=diversity, effort=effort, attempt=i, seconds=secs,
-                   exit=rc, output=str(out) if ok else None, **dict(base, **read_usage(vcfg, stdout_p)))
+                   exit=rc, output=str(out) if ok else None, **dict(base, **dict(read_usage(vcfg, stdout_p), **gate)))
         print("%s: step=%s vendor=%s attempt=%d %ss exit=%s%s" % (status.upper(), step["id"], v, i, secs, rc,
                                                              " output=%s" % out if ok else " log=%s" % stdout_p))
         if ok:
             print("RESULT: %s" % out)
-            return 0
+            for b in blocked_by:
+                print("BLOCKED: " + b)
+            return EXIT_BLOCKED if blocked_by else 0
+        if blocked_by:  # a failed worker left edits behind: do not let the next one start from them
+            print("BLOCKED: " + "; ".join(blocked_by))
+            return EXIT_BLOCKED
     print("FAIL: step %s failed %d times. Stop and tell the user." % (step["id"], tries))
     return EXIT_FAIL
 
@@ -1174,6 +1530,12 @@ def cmd_log(a, cfg):
         blocked = blocked_vendors(role, read_log(task), a.lead)
         if a.vendor in blocked:
             raise KitError("vendor %s violates must_differ_from (%s)" % (a.vendor, blocked[a.vendor]))
+        if a.level not in wf["levels"] and (a.level or any(s.get("needs") for s in wf["steps"])):
+            raise KitError("--level is required and must be one of %s" % ", ".join(wf["levels"]))
+        missing = missing_answers(wf, step, a.level, task)
+        if missing:
+            print("BLOCKED: %s. Ask the user first (grilling skill), then log again." % "; ".join(missing))
+            return EXIT_BLOCKED
         entry.update(vendor=a.vendor, mode="inline")
     append_log(task, **entry)
     print("logged: %s %s" % (step["id"], a.status))
@@ -1292,6 +1654,18 @@ def main(argv=None):
     p.add_argument("--vendor")
     p.add_argument("--lead")
     p.add_argument("--status", choices=("ok", "skip"), default="ok")
+    p = sub.add_parser("check", help="run the test command of a red/green step and record the result")
+    p.add_argument("workflow")
+    p.add_argument("step")
+    for f in ("--level", "--workdir", "--task-dir"):
+        p.add_argument(f, required=True)
+    p.add_argument("--cmd", dest="cmd_line", required=True, help="test command, run through the shell in --workdir")
+    p.add_argument("--base", help="commit the change started from (default HEAD)")
+    p = sub.add_parser("ready", help="may this change merge: 0 yes, 11 a person decides, 12 no")
+    p.add_argument("workflow")
+    for f in ("--level", "--workdir", "--task-dir", "--base"):
+        p.add_argument(f, required=True)
+    p.add_argument("--stack")
     p = sub.add_parser("report", help="tokens, time and cost of every run, ready to paste into the final report")
     p.add_argument("--task-dir", required=True)
     p.add_argument("--lang", choices=sorted(REPORT_TEXT), default="en")
@@ -1336,7 +1710,7 @@ def main(argv=None):
             errs = validate(cfg)
             if errs:
                 raise KitError("config error, run 'kit.py validate': " + errs[0])
-        return {"validate": cmd_validate, "plan": cmd_plan, "run": cmd_run, "log": cmd_log,
+        return {"validate": cmd_validate, "plan": cmd_plan, "run": cmd_run, "log": cmd_log, "check": cmd_check, "ready": cmd_ready,
                 "report": cmd_report, "score": cmd_score, "blind": cmd_blind, "panel": cmd_panel, "agree": cmd_agree,
                 "aggregate": cmd_aggregate}[a.cmd](a, cfg)
     except (KitError, OSError, ValueError) as e:
