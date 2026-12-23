@@ -2,6 +2,16 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); the plugin version in `.claude-plugin/` must match the top entry.
 
+## [0.8.1] - 2026-12-23
+
+### Added
+- `trigger_eval.py`: a case may have `turns` (earlier messages in the same session) and `files` (sample code in a Git repo). Only the last turn is scored. Eight new cases where the user approves work, or asks a follow-up, mid-conversation.
+
+### Changed
+- `team-code` description: also covers a short approval mid-conversation and one-file changes, and asks for a one-line reason when the skill is skipped.
+- `team-code` sizes follow the effect of a change, not its topic. Multi-company alone no longer means L; reading or displaying money, permission or company data is sized by scope. The automatic floor is unchanged.
+- `code_reviewer`: a major finding names a situation that can happen with the project's real data. Access, data-leak and data-loss findings are never lowered for this.
+
 ## [0.8.0] - 2026-12-23
 
 ### Added

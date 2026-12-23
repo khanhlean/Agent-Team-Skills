@@ -1,6 +1,8 @@
 """Tests for trigger_eval.py (pure functions: parse stream-json, score, summarize). Never calls the real claude."""
+import argparse
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -74,6 +76,71 @@ class Cases(unittest.TestCase):
         rows = te.read_cases(te.DEFAULT_CASES)
         te.check_cases(rows)
         self.assertGreaterEqual(len([r for r in rows if not r["expect"]]), 4)  # has negative cases
+
+    def test_turns_and_files_are_checked(self):
+        ok = {"id": "a", "prompt": "p", "expect": [], "turns": ["q"], "files": {"m/x.py": "a = 1"}}
+        te.check_cases([ok])
+        for bad in ({"turns": "q"}, {"turns": [" "]}, {"files": ["x"]}, {"files": {"../x": "a"}},
+                    {"files": {"/etc/x": "a"}}, {"files": {"x": 1}}):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                te.check_cases([dict(ok, **bad)])
+
+
+FAKE = r"""#!%s
+import json, os, sys
+def out(**k): print(json.dumps(k), flush=True)
+def say(*c): out(type="assistant", message={"content": list(c)})
+def tool(n, **i): return {"type": "tool_use", "name": n, "input": i}
+out(type="system", subtype="init", skills=["team-code"])
+if "--input-format" not in sys.argv:
+    say(tool("Skill", skill="team-code")); sys.exit()
+for n, line in enumerate(sys.stdin, 1):
+    text = json.loads(line)["message"]["content"][0]["text"]
+    if text == "analyse":
+        for _ in range(5): say(tool("Read", file_path="m/x.py"))
+    elif text == "early": say(tool("Skill", skill="team-code"))
+    elif text == "go": say(tool("Skill", skill="team-code"))
+    elif text == "edit": say({"type": "text", "text": "small change"}, tool("Edit", file_path="m/x.py"))
+    elif text == "git": say({"type": "text", "text": os.popen("git status --porcelain && git log --format=%%s").read()})
+    elif text == "files": say({"type": "text", "text": open("m/x.py").read()})
+    out(type="result", subtype="success", total_cost_usd=n / 10)
+"""
+
+
+@unittest.skipIf(sys.platform == "win32", "the fake CLI is a script with a shebang")
+class Conversation(unittest.TestCase):
+    def run_case(self, prompt, turns=(), expect=("team-code",), files=None):
+        with tempfile.TemporaryDirectory() as d:
+            fake = Path(d) / "claude"
+            fake.write_text(FAKE % sys.executable, encoding="utf-8")
+            fake.chmod(0o755)
+            case = {"id": "c", "prompt": prompt, "expect": list(expect), "turns": list(turns), "files": files or {}}
+            return te.run_case(str(fake), case, 1, argparse.Namespace(tools=te.SAFE_TOOLS, model=None, max_calls=3, timeout=20))
+
+    def test_single_turn_still_works(self):
+        self.assertEqual(self.run_case("anything")["outcome"], "hit")
+
+    def test_only_the_last_turn_is_scored(self):
+        r = self.run_case("go", ["analyse", "analyse"])
+        self.assertEqual((r["outcome"], r["first_tool"]), ("hit", "Skill"))  # reads of earlier turns do not count
+        self.assertAlmostEqual(r["cost_usd"], 0.2)                           # cost of the earlier turns is kept
+
+    def test_editing_without_the_skill_is_a_miss(self):
+        r = self.run_case("edit", ["analyse"])
+        self.assertEqual((r["outcome"], r["first_tool"], r["reply"]), ("miss", "Edit", "small change"))
+
+    def test_skill_already_called_earlier_cannot_be_scored(self):
+        r = self.run_case("edit", ["early"])
+        self.assertEqual(r["outcome"], "error")
+        self.assertIn("earlier turn", r["error"])
+
+    def test_case_files_are_in_the_working_directory(self):
+        r = self.run_case("files", ["analyse"], expect=(), files={"m/x.py": "a = 1"})
+        self.assertEqual((r["outcome"], r["reply"]), ("correct_none", "a = 1"))
+
+    def test_case_files_are_a_clean_git_repo(self):
+        # outside Git the AI first looks for a place to back files up, which hides whether it would call the skill
+        self.assertEqual(self.run_case("git", ["analyse"], expect=(), files={"m/x.py": "a = 1"})["reply"], "init")
 
 
 if __name__ == "__main__":
