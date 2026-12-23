@@ -2,6 +2,23 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); the plugin version in `.claude-plugin/` must match the top entry.
 
+## [0.8.0] - 2026-12-23
+
+### Added
+- `kit.py mutate`: breaks the changed lines on purpose, one at a time, and lists what no test noticed. Python, plus Odoo access rights, record rules and `groups`. `kit.py explain` records why a surviving change does not matter. No AI call.
+- An Actors section in the spec from M up: who may do what and who must be refused. A change whose new tests never run as a normal user goes to a person (Odoo).
+- Role `test_breaker`: writes new failing tests against finished code. Always at L and XL, at M only when the diff is risky, never at XS and S.
+- `test_writer` tests every actor, allowed and refused, and picks at most two special techniques by risk: property-based, differential, metamorphic.
+- `sections` on a step; `actor_tests`, `mutations` and `no_mutation` on a stack.
+
+### Fixed
+- Odoo 20 keeps access rights in `ir.access.csv`; the security review now starts for it too.
+
+### Changed
+- `debugger` prefers codex, so the diagnosis and the fix come from different vendors.
+- `architect_reviewer` also runs at L when the change touches the data model, existing data or an integration.
+- A test command that times out is stopped together with the processes it started.
+
 ## [0.7.0] - 2026-12-23
 
 ### Added

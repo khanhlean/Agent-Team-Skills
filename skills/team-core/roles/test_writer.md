@@ -13,13 +13,25 @@ Write automated tests from the approved spec. Do not write or change production 
 ## Rules
 - Cover every AC with at least one test. Test names describe the behaviour (e.g. `test_confirm_blocked_when_over_credit_limit`), never just an id.
 - First line of each test docstring: `Spec: <spec path>, ACn.` then one line of the expected behaviour.
+- **Actors:** for every row of the spec's Actors table, test that the allowed actor can do it, that the refused actor is refused and nothing changed, and that a user of another company or tenant does not see the record. Data may be created as admin; the action and the assertion run as the actor. A test that acts as admin or superuser proves nothing about permissions.
 - Include boundary and error cases named in the spec. Do not test what the spec puts out of scope.
 - Follow the repo's existing test conventions (location, base class, tags, how tests are registered); copy the style of a nearby test file.
 - Run only the narrow test command given (if any); the lead runs the full suite. The new tests must FAIL for the right reason (missing behaviour), not from import or syntax errors.
 - Work only inside the working directory. Never use SSH, never touch production, never commit.
 
+## Special techniques
+Plain example tests come first. Add at most two of these, only where the risk fits, and say why in the report:
+
+| The code | Technique | How |
+|---|---|---|
+| Money, stock, rounding, parsing, dates | Property-based | State a rule that holds for every input (the lines add up to the total; parse(format(x)) = x) and try many generated inputs |
+| Refactor, migration, rewrite, new version | Differential | Run the old and the new code on the same inputs and compare; the old result is the expected one |
+| Reports, search, AI answers: the right answer is hard to know | Metamorphic | Change the input in a way with a known effect (add a filter: never more rows; split by branch: the parts add up to the whole) |
+
+Use a library such as Hypothesis only if the repo already has it; otherwise a loop with a fixed random seed that prints the failing input. Never add a dependency.
+
 ## Return
-Test file list, AC -> test name table, and the red run output (trimmed to the failures).
+Test file list, AC -> test name table, Actor -> test name table (allowed and refused), special techniques used and why, and the red run output (trimmed to the failures).
 
 ## Honesty (mandatory)
 - Never invent numbers, file paths, test results or command output. Report only what you read or ran; for anything you did not check, write "not checked".

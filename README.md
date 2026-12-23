@@ -67,14 +67,14 @@ The agent team (`team-*`) needs at least one AI CLI on `PATH`, and works best wi
 
 | Skill | What it does | Gate |
 |---|---|---|
-| [`team-code`](skills/team-code/SKILL.md) | Feature / bug through diagnose → spec → critique → grill → tests → code → review → security, sized XS to XL | Tests (TDD) |
+| [`team-code`](skills/team-code/SKILL.md) | Feature / bug through diagnose → spec → critique → grill → tests → code → mutation → break → review → security, sized XS to XL | Tests (TDD), proven by mutation testing |
 | [`team-ops`](skills/team-ops/SKILL.md) | Infra change or live incident: evidence → diagnosis → runbook with rollback → review → approval → execute → verify | Real verify signal, user approval |
 | [`team-ai`](skills/team-ai/SKILL.md) | Change a prompt, RAG pipeline, guardrail or model, driven by evals for the parts it touches only: attacks and over-blocking for guardrails, scenarios for agent behaviour, golden set with holdout for answers; sized XS to L | Before/after numbers |
 | [`team-data`](skills/team-data/SKILL.md) | Reports, SQL views, dashboards, KPIs | Reconciliation against source of truth |
 | [`team-audit`](skills/team-audit/SKILL.md) | Read-only security / backup / access / health review with a remediation plan | Lead-verified findings |
 | [`team-doc`](skills/team-doc/SKILL.md) | Proposals, architecture docs, SOPs, handovers | Reader-view critique, sourced facts |
 | [`team-harness`](skills/team-harness/SKILL.md) | Measure and improve how reliably agents trigger skills and follow rules | Trigger-rate eval |
-| [`team-core`](skills/team-core/SKILL.md) | Shared engine: 20 roles, 7 workflows, 6 stacks, vendor routing, logging, blind scoring | — |
+| [`team-core`](skills/team-core/SKILL.md) | Shared engine: 21 roles, 7 workflows, 6 stacks, vendor routing, logging, blind scoring | — |
 
 **Stacks** add framework knowledge to every role's prompt and are detected from the working directory: `odoo`, `linux`, `windows`, `sql`, `rag`, `agent`. To add one, drop in `stacks/<name>.json` and `stacks/<name>.md`; no code change is needed.
 
@@ -88,7 +88,7 @@ The agent team (`team-*`) needs at least one AI CLI on `PATH`, and works best wi
 
 The last one loads `team-code`. The lead shows you the plan from `kit.py plan code --level M` and waits for your "ok", then drives each step. The final report ends with tokens, time and cost per run (`kit.py report`), so you can see which step or repeated round the money went to.
 
-`kit.py ready` then says whether every gate passed on the current files (recorded red and green runs, unchanged tests, review verdicts, answered questions). It never merges.
+`kit.py ready` then says whether every gate passed on the current files (recorded red and green runs, unchanged tests, deliberate faults caught by the tests, review verdicts, answered questions). It never merges.
 
 Check the engine without calling any AI:
 

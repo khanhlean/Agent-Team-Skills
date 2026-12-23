@@ -10,6 +10,9 @@
   python kit.py log --task-dir T --workflow code --step code --vendor claude --lead claude
                 [--status ok|skip] --reason "..."
   python kit.py check code green --level M --workdir W --task-dir T --base REF --cmd "<test command>"   (red|green, run by the engine)
+  python kit.py mutate code --level M --workdir W --task-dir T --base REF --cmd "<narrow test command>" [--max 10]
+                (breaks the changed lines on purpose, one at a time; lists what no test noticed)
+  python kit.py explain --task-dir T --mutant m3 --reason "..."   (why a surviving change does not matter)
   python kit.py ready code --level M --workdir W --task-dir T --base REF   (may this change merge? never merges itself)
   python kit.py report --task-dir T
   python kit.py score --workflow code --step review --role code_reviewer --stack odoo --level M
@@ -30,6 +33,9 @@ Exit: 0 ok | 1 step failed after the allowed attempts | 2 config/argument error 
 Standard library only (Python 3.8+).
 """
 import argparse
+import ast
+import base64
+import contextlib
 import datetime
 import fnmatch
 import glob
@@ -38,6 +44,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import socket
@@ -45,13 +52,22 @@ import time
 import uuid
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mutation  # noqa: E402
+
 KIT = Path(__file__).resolve().parent.parent
 ACCESS = ("read-only", "write-tests", "write-code")
 EFFORTS = ("low", "medium", "high")
 WHEN_KEYS = {"paths", "diff_regex", "ask_user"}
 TOKEN_KEYS = ("new", "cached", "out")
 EXIT_FAIL, EXIT_USAGE, EXIT_SKIP, EXIT_ASK, EXIT_BLOCKED = 1, 2, 10, 11, 12
-CHECKS = ("red", "green")
+CHECKS = ("red", "green", "mutation")
+MAX_MUTANTS = 10
+# not code: 'kit.py mutate' leaves these alone. Any other file it cannot change goes to a person, who has to look at its tests
+NOT_CODE = {".md", ".rst", ".txt", ".json", ".jsonl", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".conf", ".csv", ".tsv", ".xml", ".html", ".htm", ".css",
+            ".scss", ".sass", ".less", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp", ".pdf", ".docx", ".xlsx", ".po", ".pot", ".mo", ".lock", ".sum",
+            ".woff", ".woff2", ".ttf", ".eot", ".map", ".mp3", ".mp4", ".zip", ".gz", ".typed"}
+NOT_CODE_NAMES = {"LICENSE", "LICENCE", "NOTICE", "README", "AUTHORS", "CHANGELOG", "CODEOWNERS", "COPYRIGHT", "VERSION"}
 TEST_GLOBS = ("tests/*", "*/tests/*", "test/*", "*/test/*", "test_*.py", "*/test_*.py", "*_test.*", "*.test.*", "*.spec.*",
               "eval/*", "*/eval/*", "checks/*", "*/checks/*")
 SKIP_MARK = re.compile(r"@[\w.]*(?:skip\w*|xfail|expectedFailure)\b|\b(?:skip|xfail)\(|\bskipTest\(|\bSkipTest\b|\b(?:xit|xtest|xdescribe)\(")
@@ -231,6 +247,8 @@ def validate(cfg):
                 errs.append(ws + "check must be one of %s, on a lead step" % (CHECKS,))
             if "needs" in s and ("lead" not in s or not isinstance(s["needs"], list) or not s["needs"]):
                 errs.append(ws + "needs must be a non-empty list of files, on a lead step")
+            if "sections" in s and not (isinstance(s["sections"], dict) and set(s["sections"]) <= set(s.get("needs") or [])):
+                errs.append(ws + "sections must map files listed in needs to section names")
             when = s.get("when") or {}
             errs += [ws + "when has unknown key: %s" % k for k in set(when) - WHEN_KEYS]
             for rx in when.get("diff_regex") or []:
@@ -265,6 +283,12 @@ def validate(cfg):
             errs += [w + "section '## %s' is not all, lead or a role name" % h for h in s["notes"]
                      if h not in ("all", "lead") and h not in roles]
         errs += bad_regex(w + "floor: ", s.get("floor") or {})
+        errs += bad_regex(w + "actor_tests: ", {"diff_regex": as_list(s.get("actor_tests"))})
+        for m in s.get("mutations") or []:
+            if not (as_list(m.get("paths")) and m.get("regex") and isinstance(m.get("replace"), str)):
+                errs.append(w + "each mutation needs paths, regex and replace")
+            else:
+                errs += bad_regex(w + "mutations: ", {"diff_regex": [m["regex"]]})
         for rname, cond in (s.get("when") or {}).items():
             if rname not in roles:
                 errs.append(w + "when points to unknown role: %s" % rname)
@@ -542,6 +566,16 @@ def has_test_writer(cfg, wf, level):
     return any(cfg["roles"][s["role"]]["access"] == "write-tests" and not s.get("when") for s in steps_at(wf, level) if "role" in s)
 
 
+def section(text, name):
+    """Text under the heading 'name' with its subheadings, or None when there is no such heading."""
+    hit = re.search(r"^(#+) *%s\b[^\n]*\n?" % re.escape(name), text, re.M)
+    if not hit:
+        return None
+    rest = text[hit.end():]
+    end = re.search(r"^#{1,%d}(?!#)" % len(hit.group(1)), rest, re.M)
+    return rest[:end.start() if end else None].strip()
+
+
 def missing_answers(wf, step, level, task):
     """Problems with the files that the question steps before this step must leave behind."""
     out = []
@@ -553,9 +587,181 @@ def missing_answers(wf, step, level, task):
             text = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
             if not text.strip():
                 out.append("step %s: %s is missing" % (s["id"], name))
-            elif name == "decisions.md" and not all(re.search(r"^#+ *%s\b" % h, text, re.M) for h in ("Asked", "Defaults")):
+                continue
+            if name == "decisions.md" and not all(section(text, h) is not None for h in ("Asked", "Defaults")):
                 out.append("step %s: decisions.md needs the sections '## Asked' and '## Defaults'" % s["id"])
+            for h in (s.get("sections") or {}).get(name, []):
+                if not re.sub(r"^#.*$", "", section(text, h) or "", flags=re.M).strip():  # subheadings alone are not an answer
+                    out.append("step %s: %s needs a filled section '## %s'" % (s["id"], name, h))
     return out
+
+
+def added_lines(root, task, base, name):
+    """{line number: text} that the change adds to one file (all lines of a new file)."""
+    if name in new_files(root, task):
+        return dict(enumerate((root / name).read_text(encoding="utf-8", errors="replace").split("\n"), 1))
+    out, n = {}, 0
+    for ln in git(root, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", base, "--", name).split("\n"):
+        hunk = re.match(r"@@ -\S+ \+(\d+)", ln)
+        if hunk:
+            n = int(hunk.group(1))
+        elif n and ln.startswith("+"):
+            out[n] = ln[1:]
+            n += 1
+    return out
+
+
+def no_actor_test(cfg, wf, level, stacks, root, task, base):
+    """True when the spec names actors but no added test line runs as one of them (stack regex 'actor_tests')."""
+    rx = [cfg["stacks"][s]["actor_tests"] for s in stacks if cfg["stacks"][s].get("actor_tests")]
+    files = [f for s in steps_at(wf, level) for f, names in (s.get("sections") or {}).items() if "Actors" in names]
+    if not rx or not files:
+        return False
+    p = Path(task) / files[0]
+    actors = section(p.read_text(encoding="utf-8", errors="replace"), "Actors") if p.is_file() else None
+    if not actors or re.match(r"[\s*_-]*none[*_]*\s*[:.,;(\u2013\u2014-]\s*\w", actors, re.I):
+        return False
+    tests = [n for n, sha in changes(root, task, base).items() if sha and is_test(n, cfg)]
+    lines = [re.sub(r"(^|\s)(#|//).*", "", ln) for n in tests for ln in added_lines(root, task, base, n).values()]  # no comments
+    return not any(re.search(x, ln) for ln in lines for x in rx)
+
+
+# ---------- mutation: the file under change is always put back ----------
+
+@contextlib.contextmanager
+def only_mutation(root):
+    """Held while 'kit.py mutate' changes files in this worktree, whatever the task: a second run would save the first one's fault
+    as the original. The system drops the lock when the process ends, however it ends."""
+    with open(worktree_state(root) / "mutate.lock", "a+b") as fh:
+        def lock(on):
+            if os.name == "nt":
+                import msvcrt
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK if on else msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB if on else fcntl.LOCK_UN)
+        for left in range(20, -1, -1):  # other commands hold it for a moment only
+            try:
+                lock(True)
+                break
+            except OSError:
+                if not left:
+                    raise KitError("'kit.py mutate' is still running in %s; wait for it" % root) from None
+                time.sleep(0.1)
+        try:
+            yield
+        finally:
+            lock(False)
+
+
+def journal_path(root):
+    return worktree_state(root) / "mutating.json"
+
+
+def save_original(root, name, fault):
+    p = Path(root) / name
+    j = journal_path(root)
+    tmp = j.with_suffix(".tmp")  # complete or absent, never half written
+    tmp.write_text(json.dumps({
+        "file": str(p), "bytes": base64.b64encode(p.read_bytes()).decode(), "mtime": p.stat().st_mtime_ns,
+        "fault": hashlib.sha256(fault).hexdigest()}), encoding="utf-8")
+    os.replace(tmp, j)
+
+
+def restore_original(root):
+    """Put back the file a finished or interrupted mutation left changed. Anything else found there is somebody's work: kept."""
+    j = journal_path(root)
+    if not j.is_file():
+        return
+    e = read_json(j)
+    p, old = Path(e["file"]), base64.b64decode(e["bytes"])
+    if file_sha(p) not in (e["fault"], hashlib.sha256(old).hexdigest()):
+        copy = j.with_name("mutating.original")
+        copy.write_bytes(old)
+        raise KitError("%s was edited while a deliberate fault was in it. Compare it with the original in %s, put it right, then delete %s"
+                       % (p, copy, j))
+    p.write_bytes(old)
+    os.utime(p, ns=(e["mtime"], e["mtime"]))
+    j.unlink()
+
+
+def repair(root):
+    """First thing in every command that reads the worktree."""
+    if root:
+        with only_mutation(root):
+            restore_original(root)
+
+
+def run_shell(cmd, workdir, log, timeout, env=None):
+    """Exit code or 'timeout'. On a timeout the whole process tree goes, so a mutant that loops forever does not live on."""
+    opts = {"start_new_session": True} if os.name == "posix" else {}
+    with open(log, "wb") as fh:
+        p = subprocess.Popen(cmd, shell=True, cwd=str(workdir), stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT, env=env, **opts)
+        try:
+            return p.wait(timeout=timeout)
+        except BaseException as e:
+            if os.name == "posix":
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            else:
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+            p.wait()
+            if isinstance(e, subprocess.TimeoutExpired):
+                return "timeout"
+            raise
+
+
+def not_code(name):
+    p = Path(name)
+    return p.suffix.lower() in NOT_CODE or not p.suffix and (p.name.startswith(".") or p.name.upper() in NOT_CODE_NAMES)
+
+
+def find_mutants(cfg, stacks, root, task, base):
+    """(every possible mutant on the changed lines, changed code files that cannot be mutated)."""
+    rules = [m for s in stacks for m in cfg["stacks"][s].get("mutations") or []]
+    skip = [g for s in stacks for g in as_list(cfg["stacks"][s].get("no_mutation"))]
+    found, other = [], []
+    for name, sha in sorted(changes(root, task, base).items()):
+        if not sha or is_test(name, cfg) or any(fnmatch.fnmatch(name, g) for g in skip):
+            continue
+        ruled = any(fnmatch.fnmatch(name, g) for r in rules for g in r["paths"])
+        if not name.endswith(".py") and not ruled:
+            other += [] if not_code(name) else [name]
+            continue
+        if (root / name).is_symlink():  # its target may be anywhere
+            other.append(name)
+            continue
+        try:
+            source = (root / name).read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            other.append(name)
+            continue
+        lines, seen, had = set(added_lines(root, task, base, name)), {}, len(found)
+        bom, source = source[:source.startswith("\ufeff")], source.removeprefix("\ufeff")
+        if name.endswith(".py") and not mutation.parses(source):
+            other.append(name)
+            continue
+        for m in (mutation.python_mutants(source, lines) if name.endswith(".py") else []) + mutation.rule_mutants(name, source, lines, rules):
+            m["source"] = bom + m["source"]
+            what = (name, m["func"], m["kind"], m["old"], m["new"])
+            seen[what] = seen.get(what, 0) + 1
+            key = hashlib.sha256(json.dumps(what + (seen[what],)).encode()).hexdigest()[:12]  # no line number: survives edits elsewhere
+            sensitive = m.get("sensitive") or mutation.is_sensitive(m["old"], m["func"], name)
+            found.append(dict(m, path=name, key=key, sensitive=sensitive))
+        if len(found) == had and "security" in name and not name.endswith(".py"):
+            other.append(name)  # access rights no rule could change: say so instead of looking covered
+    return found, other
+
+
+def reasons_path(task):
+    return state_dir(task) / "mutant_reasons.json"
+
+
+def read_reasons(task):
+    return read_json(reasons_path(task)) if reasons_path(task).is_file() else {}
 
 
 def below_floor(cfg, wf, level, stacks, workdir, base):
@@ -580,7 +786,12 @@ def read_verdict(path):
 
 # ---------- log ----------
 
-def state_dir(task_dir):
+def worktree_state(root):
+    """Private folder for what belongs to a worktree and not to one task."""
+    return state_dir(root, legacy=False)
+
+
+def state_dir(task_dir, legacy=True):
     """Log + CLI stdout live OUTSIDE the task dir: roles read/write the task dir, and the log names vendors, which
     would reveal authorship to judges. Keyed by a hash of the task path (root: TEAM_CORE_STATE, default ~/.team-core/state)."""
     root = Path(os.environ.get("TEAM_CORE_STATE") or os.environ.get("AI_SETUP_STATE") or Path.home() / ".team-core" / "state")
@@ -591,7 +802,7 @@ def state_dir(task_dir):
     if not marker.is_file():
         marker.write_text(str(Path(task_dir).resolve()) + "\n", encoding="utf-8")
     old = Path(task_dir) / "kit_log.jsonl"  # legacy task: move the log out
-    if old.is_file() and not (d / "kit_log.jsonl").is_file():
+    if legacy and old.is_file() and not (d / "kit_log.jsonl").is_file():
         shutil.move(str(old), str(d / "kit_log.jsonl"))
     return d
 
@@ -1212,7 +1423,7 @@ def cmd_plan(a, cfg):
         cond = "; ".join("%s=%s" % (k, when[k]) for k in sorted(when))
         if "lead" in s:
             marks = [" [gate:%s]" % s["gate"]] if s.get("gate") else []
-            marks += [" [kit.py check: %s]" % s["check"]] if s.get("check") else []
+            marks += [" [kit.py mutate]" if s["check"] == "mutation" else " [kit.py check: %s]" % s["check"]] if s.get("check") else []
             marks += [" [must leave: %s]" % ", ".join(s["needs"])] if s.get("needs") else []
             print("%d. %s [lead]%s %s" % (n, s["id"], "".join(marks), s["lead"]))
             continue
@@ -1227,6 +1438,19 @@ def cmd_plan(a, cfg):
                                                        "\n     condition: " + cond if cond else ""))
     print("Note: the actual vendor also depends on must_differ_from against the task log.")
     return 0
+
+
+def only_registers(root, name, head, tracked):
+    """True for an __init__.py that kept its lines and does nothing but import tests."""
+    p = root / name
+    try:
+        body = ast.parse(p.read_bytes()).body
+        kept = p.read_text(encoding="utf-8").splitlines()
+    except (OSError, SyntaxError, ValueError):
+        return False
+    in_head = head and name in tracked and git(root, "ls-tree", "--name-only", head, "--", name).strip()
+    old = git(root, "show", "%s:%s" % (head, name)).splitlines() if in_head else []
+    return p.name == "__init__.py" and bool(body) and all(isinstance(n, (ast.Import, ast.ImportFrom)) for n in body) and set(old) <= set(kept)
 
 
 def after_run(cfg, role, root, task, head, before, tracked, out, strict, ok, a):
@@ -1246,8 +1470,17 @@ def after_run(cfg, role, root, task, head, before, tracked, out, strict, ok, a):
         touched.append("HEAD (a commit was made)")
     if role["access"] == "write-tests":
         tracked = tracked | set(git_names(root, task, "ls-files", "-z"))
-        touched = [n for n in touched if n.startswith("HEAD ") or (n in tracked and not is_test(n, cfg))]
-        if ok and not touched and not a.role and lock_path(task).is_file():
+        judge = role.get("verdict")  # a judge adds tests of its own; it may not touch the ones it judges, nor code not committed yet
+        old_tests = [n for n in touched if (n in tracked or n in before) and is_test(n, cfg) and not only_registers(root, n, head, tracked)]
+        touched = [n for n in touched if n.startswith("HEAD ") or ((judge or n in tracked) and not is_test(n, cfg))]
+        if judge:
+            bad = ([] if a.role else lock_problems(root, task)) or ["%s was changed" % n for n in old_tests]
+            if bad:
+                gate["tests_changed"] = bad
+                stop.append("role %s may only add tests: %s" % (role["name"], "; ".join(bad)))
+            elif ok and not a.role:
+                lock_tests(cfg, root, task)
+        elif ok and not touched and not a.role and lock_path(task).is_file():
             lock_path(task).unlink()  # the test writer may change tests: lock them again at the next red check or coder run
     if role["access"] != "write-code" and touched:
         gate["touched"] = touched
@@ -1266,20 +1499,16 @@ def after_run(cfg, role, root, task, head, before, tracked, out, strict, ok, a):
 def cmd_check(a, cfg):
     """Run the test command here, so red and green are facts in the log instead of the lead's word."""
     wf, step = get_step(cfg, a.workflow, a.step)
-    if "check" not in step:
-        raise KitError("step %s has no check" % step["id"])
+    if step.get("check") not in ("red", "green"):
+        raise KitError("step %s has no red/green check" % step["id"])
     if a.level not in wf["levels"]:
         raise KitError("level %s is not in the workflow" % a.level)
     task, workdir, want = Path(a.task_dir).resolve(), Path(a.workdir).resolve(), step["check"]
     task.mkdir(parents=True, exist_ok=True)
     root, log = git_root(workdir), state_dir(task) / ("%s.check.log" % step["id"])
+    repair(root)
     start = time.time()
-    with open(log, "wb") as fh:
-        try:
-            rc = subprocess.run(a.cmd_line, shell=True, cwd=str(workdir), stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
-                                timeout=cfg["policy"]["timeout_minutes"] * 60).returncode
-        except subprocess.TimeoutExpired:
-            rc = "timeout"
+    rc = run_shell(a.cmd_line, workdir, log, cfg["policy"]["timeout_minutes"] * 60)
     text = log.read_text(encoding="utf-8", errors="replace")
     some, none = bool(SOME_TESTS.search(text)), bool(NO_TESTS.search(text))
     counted = some and not none  # both: one suite ran nothing, a person looks at it
@@ -1301,6 +1530,110 @@ def cmd_check(a, cfg):
     return EXIT_BLOCKED if why else 0
 
 
+def cmd_mutate(a, cfg):
+    """Break the changed lines on purpose, one at a time, and list what no test noticed. No AI call."""
+    wf = cfg["workflows"].get(a.workflow)
+    step = next((s for s in wf["steps"] if s.get("check") == "mutation"), None) if wf else None
+    if not step or a.level not in wf["levels"] or a.max < 1:
+        raise KitError("needs a workflow with a mutation step, a level of that workflow and --max >= 1")
+    task, workdir = Path(a.task_dir).resolve(), Path(a.workdir).resolve()
+    root = git_root(workdir)
+    if not root:
+        raise KitError("mutate needs a git repo")
+    task.mkdir(parents=True, exist_ok=True)
+    with only_mutation(root):
+        restore_original(root)
+        return try_mutants(a, cfg, step, task, workdir, root)
+
+
+def try_mutants(a, cfg, step, task, workdir, root):
+    stacks, log = pick_stack(cfg, workdir, a.stack), state_dir(task) / "mutation.log"
+    tree, start, limit = tree_id(root, task, a.base), time.time(), cfg["policy"]["timeout_minutes"] * 60
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    entry = dict(step=step["id"], role=None, vendor=None, level=a.level, check="mutation", cmd=a.cmd_line, tree=tree)
+
+    def passes(when):
+        rc = run_shell(a.cmd_line, workdir, log, limit, env)
+        if rc == 0:
+            return True
+        append_log(task, status="fail", reason="tests fail " + when, exit=rc, **entry)
+        print("\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-30:]))
+        print("BLOCKED: the tests must pass %s, exit=%s" % (when, rc))
+        return False
+
+    found, other = find_mutants(cfg, stacks, root, task, a.base)
+    if not passes("without any change"):
+        return EXIT_BLOCKED
+    each = min(limit, max(60, 5 * (time.time() - start)))
+    chosen = mutation.pick(found, a.max)
+    for n, m in enumerate(chosen, 1):
+        p = root / m["path"]
+        if tree_id(root, task, a.base) != tree:  # also a file that became a link
+            raise KitError("files changed during the run: do not edit the worktree while it runs, then start again")
+        fault = m.pop("source").encode("utf-8")
+        save_original(root, m["path"], fault)
+        stamp = p.stat().st_mtime_ns + n * 2 * 10 ** 9  # its own time per mutant, so no cached bytecode of another version is used
+        try:
+            p.write_bytes(fault)
+            os.utime(p, ns=(stamp, stamp))
+            rc = run_shell(a.cmd_line, workdir, log, each, env)
+        finally:
+            restore_original(root)
+        m["survived"], m["timeout"] = rc == 0, rc == "timeout"
+        m["id"] = "m%d" % n
+        print("%s %s %s:%d  %s  ->  %s" % (m["id"], "SURVIVED" if m["survived"] else "TIMEOUT " if m["timeout"] else "noticed ", m["path"], m["line"], m["old"], m["new"]), flush=True)
+    if any(m["kind"] == "rule" for m in chosen) and not passes("after the changes to data files were put back"):
+        return EXIT_BLOCKED
+    if tree_id(root, task, a.base) != tree:
+        raise KitError("files changed during the run: do not edit the worktree while it runs, then start again")
+    alive, reasons = [m for m in chosen if m["survived"]], read_reasons(task)
+    out = {"possible": len(found), "ran": len(chosen), "not_covered": other, "mutants": chosen}
+    (task / "mutation.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+    append_log(task, status="ok", seconds=round(time.time() - start), possible=len(found), ran=len(chosen), max=a.max,
+               timeouts=sum(m["timeout"] for m in chosen), not_covered=other, survivors=alive, **entry)
+    open_ = [m for m in alive if m["key"] not in reasons]
+    print("\n%d of %d possible changes tried, %d not noticed by any test (%d without a reason). Details: %s"
+          % (len(chosen), len(found), len(alive), len(open_), task / "mutation.json"))
+    if open_:
+        print("BLOCKED: add a test that fails for each one, or give the reason it does not matter with 'kit.py explain'.")
+    return EXIT_BLOCKED if open_ else 0
+
+
+def cmd_explain(a, cfg):
+    task = Path(a.task_dir).resolve()
+    last = next((e for e in reversed(read_log(task)) if e.get("check") == "mutation" and e.get("status") == "ok"), None)
+    m = next((m for m in (last or {}).get("survivors", []) if m["id"] == a.mutant), None)
+    if not m or not a.reason.strip():
+        raise KitError("no surviving mutant %s in the last mutation run, or the reason is empty" % a.mutant)
+    reasons_path(task).write_text(json.dumps(dict(read_reasons(task), **{m["key"]: a.reason.strip()}), ensure_ascii=False), encoding="utf-8")
+    print("explained %s (%s:%d)%s" % (m["id"], m["path"], m["line"], ": permission or money code, a person still decides" if m["sensitive"] else ""))
+    return 0
+
+
+def judge_mutation(sid, last, tree, task):
+    """(blocked, person, notes) for the last mutation run."""
+    if last and last["status"] == "skip":
+        return [], ["%s was skipped: %s" % (sid, last.get("reason"))], []
+    if not last or last["status"] != "ok":
+        return ["%s: no finished run of 'kit.py mutate'" % sid], [], []
+    if last.get("tree") != tree:
+        return ["%s: files changed after the last run" % sid], [], []
+    blocked, person, notes, reasons = [], [], [], read_reasons(task)
+    for m in last["survivors"]:
+        what = "%s: no test notices %s:%d  %s  ->  %s" % (sid, m["path"], m["line"], m["old"], m["new"])
+        if m["key"] not in reasons:
+            blocked.append(what)
+        else:
+            (person if m["sensitive"] else notes).append("%s. Reason given: %s" % (what, reasons[m["key"]]))
+    if last.get("timeouts"):
+        person.append("%s: %d changes ended in a timeout, which may be an endless loop or a stuck test run" % (sid, last["timeouts"]))
+    if last["not_covered"]:
+        person.append("%s cannot check these files: %s" % (sid, ", ".join(last["not_covered"][:10])))
+    if last["possible"] > last["ran"]:
+        (person if last["max"] < MAX_MUTANTS else notes).append("%s tried %d of %d possible changes" % (sid, last["ran"], last["possible"]))
+    return blocked, person, notes
+
+
 def cmd_ready(a, cfg):
     """May this change merge? Reads the log and the files; calls no AI and never merges."""
     wf = cfg["workflows"].get(a.workflow)
@@ -1310,6 +1643,7 @@ def cmd_ready(a, cfg):
     root = git_root(workdir)
     if not root:
         raise KitError("ready needs a git repo")
+    repair(root)
     stacks, log, tree = pick_stack(cfg, workdir, a.stack), read_log(task), tree_id(root, task, a.base)
     blocked, person, notes = [], [], []
     code = [i for i, e in enumerate(log) if e.get("status") == "ok" and cfg["roles"].get(e.get("role"), {}).get("access") == "write-code"]
@@ -1322,7 +1656,10 @@ def cmd_ready(a, cfg):
             blocked += missing_answers({"steps": [step]}, {"id": None}, a.level, task)
             if not step.get("check"):
                 continue
-            if step["check"] == "red":
+            if step["check"] == "mutation":
+                for have, new in zip((blocked, person, notes), judge_mutation(sid, last, tree, task)):
+                    have += new
+            elif step["check"] == "red":
                 # the red run must belong to the current tests: after the last test writer, before the code that followed
                 start = max([j for j, e in enumerate(log) if e.get("status") == "ok" and e.get("step") in writers], default=-1)
                 end = next((j for j in code if j > start), len(log))
@@ -1365,6 +1702,8 @@ def cmd_ready(a, cfg):
     if code and not lock_path(task).is_file():
         person.append("tests were never locked (code written without 'kit.py check red' or a coder run)")
     (blocked if has_test_writer(cfg, wf, a.level) else person).extend("test changed after it was locked: " + x for x in lock_problems(root, task))
+    if no_actor_test(cfg, wf, a.level, stacks, root, task, a.base):
+        person.append("the spec names actors, but no added test runs as a normal user (everything may run as admin)")
     need = below_floor(cfg, wf, a.level, stacks, workdir, a.base)
     if need:
         person.append("the diff needs a size of at least %s, it ran as %s" % (need, a.level))
@@ -1403,6 +1742,8 @@ def cmd_run(a, cfg):
     if step.get("levels") and a.level not in step["levels"]:
         print("SKIP: step %s is not part of level %s" % (step["id"], a.level))
         return EXIT_SKIP
+    if not a.dry_run:
+        repair(git_root(workdir))
     always = a.level in (step.get("always_levels") or [])
     cond = "run" if always else condition(step, workdir, a.base, a.approved)
     if cond == "ask":
@@ -1554,7 +1895,7 @@ REPORT_TEXT = {
                again="Làm lại từ vòng 2: %s USD (%d%%)", wasted="Lượt lỗi: %s USD (%d%%)", skipped="Bước bỏ qua: %s",
                missing="%d lượt không có số token, nên tổng thấp hơn thực tế.",
                note="USD: CLI tự báo, hoặc tính theo giá API niêm yết để so các bước với nhau; gói thuê bao không trừ tiền theo cách này. Chưa gồm token của AI lead.",
-               steps={"tests": "Test", "security": "Bảo mật", "diagnose": "Tìm nguyên nhân", "spec_critique": "Phản biện spec",
+               steps={"tests": "Test", "security": "Bảo mật", "diagnose": "Tìm nguyên nhân", "break": "Phá thử", "spec_critique": "Phản biện spec",
                       "architecture": "Kiến trúc", "change": "Sửa", "failure_analysis": "Phân tích lỗi", "calibrate": "Hiệu chuẩn",
                       "eval_design": "Bộ câu hỏi", "critique": "Phản biện", "reconcile": "Đối soát"}),
 }
@@ -1661,6 +2002,16 @@ def main(argv=None):
         p.add_argument(f, required=True)
     p.add_argument("--cmd", dest="cmd_line", required=True, help="test command, run through the shell in --workdir")
     p.add_argument("--base", help="commit the change started from (default HEAD)")
+    p = sub.add_parser("mutate", help="break the changed lines on purpose and list what no test notices")
+    p.add_argument("workflow")
+    for f in ("--level", "--workdir", "--task-dir", "--base"):
+        p.add_argument(f, required=True)
+    p.add_argument("--cmd", dest="cmd_line", required=True, help="narrow test command: it runs once per change")
+    p.add_argument("--max", type=int, default=MAX_MUTANTS)
+    p.add_argument("--stack")
+    p = sub.add_parser("explain", help="record why a surviving change does not matter")
+    for f in ("--task-dir", "--mutant", "--reason"):
+        p.add_argument(f, required=True)
     p = sub.add_parser("ready", help="may this change merge: 0 yes, 11 a person decides, 12 no")
     p.add_argument("workflow")
     for f in ("--level", "--workdir", "--task-dir", "--base"):
@@ -1710,7 +2061,7 @@ def main(argv=None):
             errs = validate(cfg)
             if errs:
                 raise KitError("config error, run 'kit.py validate': " + errs[0])
-        return {"validate": cmd_validate, "plan": cmd_plan, "run": cmd_run, "log": cmd_log, "check": cmd_check, "ready": cmd_ready,
+        return {"validate": cmd_validate, "plan": cmd_plan, "run": cmd_run, "log": cmd_log, "check": cmd_check, "mutate": cmd_mutate, "explain": cmd_explain, "ready": cmd_ready,
                 "report": cmd_report, "score": cmd_score, "blind": cmd_blind, "panel": cmd_panel, "agree": cmd_agree,
                 "aggregate": cmd_aggregate}[a.cmd](a, cfg)
     except (KitError, OSError, ValueError) as e:

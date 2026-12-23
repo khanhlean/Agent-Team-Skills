@@ -1,14 +1,27 @@
 {
   "name": "odoo",
-  "_note": "detect: globs in workdir; a match selects this stack. when.<role>: extra conditions, merged only into steps that already have diff-based conditions. floor: a diff matching this needs at least the workflow's floor level (a new model's access line alone does not). Prompt notes live in odoo.md.",
+  "_note": "detect: globs in workdir; a match selects this stack. when.<role>: extra conditions, merged only into steps that already have diff-based conditions. floor: a diff matching this needs at least the workflow's floor level (a new model's access line alone does not). actor_tests: an added test line that runs as a normal user looks like this. mutations: faults for 'kit.py mutate' in files that are not Python; no_mutation: files it leaves alone; sensitive: a person decides about a survivor even when it is explained. Prompt notes live in odoo.md.",
   "detect": ["__manifest__.py", "*/__manifest__.py", "*/*/__manifest__.py"],
+  "actor_tests": "(with_user|authenticate)\\((?!\\s*$|\\s*[12]\\s*\\)|.*(\\badmin\\b|user_admin|admin_user|user_root|SUPERUSER|env\\.user\\b))|@users\\((?!.*admin)",
+  "no_mutation": ["*__manifest__.py", "*/migrations/*"],
+  "mutations": [
+    {"paths": ["*ir.model.access.csv"], "regex": ",[01],[01],[01],[01](?=[ \\t\\r]*$)", "replace": ",1,1,1,1", "sensitive": true},
+    {"paths": ["*ir.access.csv"], "regex": "^((?:[^,\\n]*,){4})(?!crud\\b)[crud]+(?=,|[ \\t\\r]*$)", "replace": "\\1crud", "sensitive": true},
+    {"paths": ["*ir.access.csv"], "regex": ",\"\\s*\\[(?:[^\"]|\"\")*\\]\\s*\"(?=[ \\t\\r]*$)", "replace": ",", "sensitive": true},
+    {"paths": ["*.xml"], "regex": "(name=\"domain_force\"[^>]*>)[^<]*(</field>)", "replace": "\\1[(1,'=',1)]\\2", "sensitive": true},
+    {"paths": ["*.xml"], "regex": "\\s+groups=\"[^\"]*\"", "replace": "", "sensitive": true}
+  ],
   "floor": {
     "paths": ["*ir_rule*", "*/migrations/*"],
-    "diff_regex": ["^\\+.*\\.sudo\\(", "^\\+.*SUPERUSER_ID", "^\\+.*auth=['\"](public|none)", "^\\+.*model=['\"]ir\\.rule"]
+    "diff_regex": ["^\\+.*\\.sudo\\(", "^\\+.*SUPERUSER_ID", "^\\+.*auth=['\"](public|none)", "^\\+.*model=['\"]ir\\.rule", "^\\+(?:[^,\\n]*,){4}[crud]+,\"?\\["]
   },
   "when": {
+    "test_breaker": {
+      "paths": ["*ir.model.access.csv", "*ir.access.csv", "*ir_rule*", "*/security/*.xml"],
+      "diff_regex": ["^\\+.*\\.sudo\\(", "^\\+.*with_user\\(", "^\\+.*company_id"]
+    },
     "security_reviewer": {
-      "paths": ["*ir.model.access.csv", "*ir_rule*", "*/security/*.xml"],
+      "paths": ["*ir.model.access.csv", "*ir.access.csv", "*ir_rule*", "*/security/*.xml"],
       "diff_regex": ["^\\+.*\\.sudo\\(", "^\\+.*SUPERUSER_ID", "^\\+.*with_user\\(", "^\\+.*auth=['\"](public|none)", "^\\+.*\\bgroups=", "^\\+.*t-raw", "^\\+.*Markup\\("]
     }
   }
