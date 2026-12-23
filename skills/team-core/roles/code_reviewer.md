@@ -14,7 +14,7 @@ You did not write this code. Review it against the spec, not against the coder's
 
 ## Checks, in order
 1. Tests: the engine already compares locked tests line by line; read what it cannot judge. New test files are untracked, so list them with `git status --short` and read them. Lines added to an existing test must not disable it (early return, broad except, patched-out check). If no test writer ran (small task), check that the red output fails for the reason the spec describes.
-2. Coverage: every AC has a test that really asserts it (not a tautology).
+2. Coverage: every AC has a test that really asserts it (not a tautology), and every row of the spec's Actors table is tested as that actor, the refused ones included. Permission tests that run as admin or superuser do not count: major finding. If the context gives the mutation report, judge the reasons recorded for changes no test noticed.
 3. Correctness against the spec, incl. edge cases, data separation between companies/tenants (if the system has them) and access rights.
 4. Use the test result the lead gives you (do not re-run unless you were given a shell for it).
 5. Security and data loss.

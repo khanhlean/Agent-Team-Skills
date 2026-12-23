@@ -407,9 +407,9 @@ class ShippedConfig(unittest.TestCase):
 
     def test_reviewers_give_a_verdict_and_code_has_its_gates(self):
         cfg = kit.load()
-        self.assertEqual({n for n, r in cfg["roles"].items() if r.get("verdict")}, {"code_reviewer", "security_reviewer", "change_reviewer"})
+        self.assertEqual({n for n, r in cfg["roles"].items() if r.get("verdict")}, {"code_reviewer", "security_reviewer", "change_reviewer", "test_breaker"})
         wf = cfg["workflows"]["code"]
-        self.assertEqual({s["id"]: s["check"] for s in wf["steps"] if "check" in s}, {"red": "red", "green": "green"})
+        self.assertEqual({s["id"]: s["check"] for s in wf["steps"] if "check" in s}, {"red": "red", "green": "green", "mutation": "mutation"})
         self.assertEqual(wf["auto_merge"], ["XS", "S", "M"])
 
     def test_validate_rejects_broken_gates(self):
