@@ -9,10 +9,11 @@ import tokenize
 from pathlib import Path
 
 COLOUR = re.compile(r"\x1b\[[0-9;]*m")
-PLACE = re.compile(r"(?::(\d+)(?::\d+)?:|\((\d+),\d+\):)")  # after the path: ':line:', ':line:col:' or '(line,col):'
+PLACE = re.compile(r"(?=:(\d+)(?::\d+)?:|\((\d+),\d+\):)")  # after the path: ':line:', ':line:col:' or '(line,col):'; (?=...) also finds overlapping ones
 UNDER_PATH = re.compile(r"\s+(\d+):\d+\s+(\S.*)")  # ESLint: the path is on a line of its own above
 REASON = re.compile(r"\bAC[ -]?\d+\b|\b(?:actor|bug|mutant)s?[ \t]*:[ \t]*\S", re.I)
 NO_ANSWER = {"", "-", "?", "tbd", "n/a"}
+BLANK = 10 ** 9  # deeper than any test, so blank lines inside one do not end it
 WEB = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue")
 # tool -> (files that configure it: name or glob -> text that must be in it, sources it reads, arguments)
 LINTERS = {
@@ -87,10 +88,10 @@ def tests_in(source):
             elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if n.name.startswith("test") and not any(map(is_fixture, n.decorator_list)):
                     out[prefix + n.name] = n
-            else:  # if, try, with
+            else:  # if, try, with, match
                 for part in ("body", "orelse", "finalbody"):
                     walk(getattr(n, part, None) or [], prefix)
-                for h in getattr(n, "handlers", []):
+                for h in getattr(n, "handlers", []) + getattr(n, "cases", []):
                     walk(h.body, prefix)
     walk(ast.parse(source).body, "")
     return out
@@ -102,13 +103,13 @@ def body_of(node):
 
 def reason_text(node, comments):
     """Docstring, comments inside the test (its last lines included), and the comment lines directly above it.
-    comments: {line: (text, column when the line holds nothing else, else None)}"""
+    comments: {line: (text, column when the line holds nothing else, else None)}; a blank line has no text and the column BLANK"""
     first = min([node.lineno] + [d.lineno for d in node.decorator_list])
     end = node.end_lineno
     while (comments.get(end + 1, ("", None))[1] or 0) > node.col_offset:
         end += 1
     text = [ast.get_docstring(node) or ""] + [c for n, (c, _) in comments.items() if first <= n <= end]
-    while comments.get(first - 1, ("", None))[1] is not None:
+    while comments.get(first - 1, ("", None))[1] == node.col_offset:  # deeper: it belongs to the test above
         first -= 1
         text.append(comments[first][0])
     return "\n".join(text)
@@ -126,8 +127,8 @@ def without_reason(now, before):
     for name, source in sorted(now.items()):
         try:
             tests = tests_in(source)
-            comments = {t.start[0]: (t.string, None if t.line[:t.start[1]].strip() else t.start[1]) for t in tokenize.tokenize(io.BytesIO(source).readline)
-                        if t.type == tokenize.COMMENT}
+            comments = {t.start[0]: (t.string, BLANK if t.type == tokenize.NL else None if t.line[:t.start[1]].strip() else t.start[1]) for t in tokenize.tokenize(io.BytesIO(source).readline)
+                        if t.type == tokenize.COMMENT or t.type == tokenize.NL and not t.line.strip()}
         except (SyntaxError, ValueError, tokenize.TokenError):
             broken.append(name)
             continue

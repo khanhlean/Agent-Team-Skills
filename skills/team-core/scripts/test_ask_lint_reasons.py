@@ -68,6 +68,7 @@ class LocalCLI(unittest.TestCase):
 
     def log(self, step, status):
         return self.cli("log", "--workflow", "wf", "--step", step, "--task-dir", str(self.g.task),
+                        "--workdir", str(self.g.work), "--base", self.g.base,
                         "--level", "S", "--status", status, "--vendor", "good", "--reason", "manual inspection")
 
     def test_answers_requires_positive_integer_and_decisions(self):

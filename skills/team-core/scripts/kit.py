@@ -40,6 +40,7 @@ import base64
 import contextlib
 import datetime
 import fnmatch
+import functools
 import glob
 import hashlib
 import json
@@ -591,7 +592,7 @@ def missing_answers(wf, step, level, task):
             p = Path(task) / name
             text = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
             if not text.strip():
-                out.append("step %s: %s is missing" % (s["id"], name))
+                out.append("step %s: %s is missing%s" % (s["id"], name, " (needs %d answered question(s))" % s["answers"] if s.get("answers") and name == "decisions.md" else ""))
                 continue
             if name == "decisions.md" and not all(section(text, h) is not None for h in ("Asked", "Defaults")):
                 out.append("step %s: decisions.md needs the sections '## Asked' and '## Defaults'" % s["id"])
@@ -659,12 +660,10 @@ def lint_missing(wf, step, level, log, tree):
             return None
         if s.get("check") == "lint":
             last = next((e for e in reversed(log) if e.get("step") == s["id"]), None)
-            if last and last["status"] == "skip":
-                continue
-            if not last or last["status"] != "ok":
+            if not last or last["status"] not in ("ok", "skip"):
                 return "%s: no passing run of 'kit.py lint'" % s["id"]
             if last.get("tree") != tree:
-                return "%s: files changed after the last run of 'kit.py lint' (or it had another --base)" % s["id"]
+                return "%s: files changed after %s (or it had another --base)" % (s["id"], "it was skipped" if last["status"] == "skip" else "the last run of 'kit.py lint'")
     return None
 
 
@@ -1587,7 +1586,7 @@ def cmd_lint(a, cfg):
     if not root:
         raise KitError("lint needs a git repo")
     repair(root)
-    real, log, start = root.resolve(), state_dir(task) / "lint.log", time.time()
+    real, log, start, tree = root.resolve(), state_dir(task) / "lint.log", time.time(), tree_id(root, task, a.base)
     changed = sorted(n for n, sha in changes(root, task, a.base).items() if sha and (root / n).is_file())
     names = [os.path.relpath(real / n, workdir) for n in changed]
 
@@ -1598,6 +1597,7 @@ def cmd_lint(a, cfg):
         except (ValueError, OSError):
             return None
 
+    added = functools.lru_cache(None)(lambda name: added_lines(root, task, a.base, name))
     stop, new, older = [], [], 0
     tools = ["--cmd"] if a.cmd_line else static_checks.configured_linters(root)
     for tool in tools:
@@ -1611,7 +1611,7 @@ def cmd_lint(a, cfg):
         rc = run_shell(cmd, workdir, log, cfg["policy"]["timeout_minutes"] * 60)
         text = log.read_text(encoding="utf-8", errors="replace")
         found = static_checks.problems(text, resolve)
-        fresh = [x for x in found if x[0] in changed and x[1] in added_lines(root, task, a.base, x[0])]
+        fresh = [x for x in found if x[0] in changed and x[1] in added(x[0])]
         older += len(found) - len(fresh)
         if rc == 0:
             continue
@@ -1622,9 +1622,11 @@ def cmd_lint(a, cfg):
             print("\n".join(text.splitlines()[-30:]))
             stop.append("%s failed (exit %s) and its output cannot be trusted: the command did not run, or prints no 'file:line: text'" % (tool, rc))
     missing = tests_without_reason(cfg, wf, root, task, a.base)[0]
+    if tree_id(root, task, a.base) != tree:  # the linter never saw them
+        stop.append("files changed while lint was running")
     bad = bool(stop or new or missing)
     append_log(task, step=step["id"], role=None, vendor=None, level=a.level, status="fail" if bad else "ok", check="lint", tools=tools, cmd=a.cmd_line,
-               new=len(new), older=older, no_reason=missing, seconds=round(time.time() - start), tree=tree_id(root, task, a.base))
+               new=len(new), older=older, no_reason=missing, seconds=round(time.time() - start), tree=tree)
     for title, items in (("Problems on changed lines", new), ("New tests without a reason (AC number, or 'Actor:', 'Bug:', 'Mutant:' in the docstring or a comment)", missing)):
         if items:
             print("%s:\n%s" % (title, "\n".join("- " + x for x in items)))
@@ -2001,6 +2003,11 @@ def cmd_log(a, cfg):
             print("BLOCKED: %s. Ask the user first (grilling skill), then log again." % "; ".join(missing))
             return EXIT_BLOCKED
         entry.update(vendor=a.vendor, mode="inline")
+    elif step.get("check") == "lint":  # only the files of this moment are excused
+        root = git_root(Path(a.workdir).resolve()) if a.workdir and a.base else None
+        if not root:
+            raise KitError("skipping lint needs --workdir (a git worktree) and --base: the skip covers only the files as they are now")
+        entry["tree"] = tree_id(root, task, a.base)
     append_log(task, **entry)
     print("logged: %s %s" % (step["id"], a.status))
     return 0
@@ -2118,6 +2125,8 @@ def main(argv=None):
     p.add_argument("--vendor")
     p.add_argument("--lead")
     p.add_argument("--status", choices=("ok", "skip"), default="ok")
+    p.add_argument("--workdir", help="needed to skip lint, with --base")
+    p.add_argument("--base")
     p = sub.add_parser("check", help="run the test command of a red/green step and record the result")
     p.add_argument("workflow")
     p.add_argument("step")

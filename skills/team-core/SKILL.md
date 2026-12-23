@@ -69,7 +69,7 @@ Task folders that do not belong in a repo live under `${TEAM_CORE_TASKS:-~/.team
      Run it in the background for long steps and wait for exit.
      Exit 0: read the `RESULT:` file. 10: skipped (level or diff condition), go on. 11: ask the user the printed question (a condition, or the rework limit); on yes re-run with `--approved`. 1: stop and hand over to the user. 2: config/argument error, fix it. 12: a gate failed; the printed reason says which (see Gates). Never work around it.
    - Doing a role step yourself (`inline: true` only): do it, then `kit.py log --task-dir <T> --workflow <wf> --step <s> --level <L> --vendor <you> --lead <you> --reason "..."`. The engine checks the rule here too.
-   - Skipping a step for a reason the engine cannot see (e.g. tests already provided by QA): `kit.py log ... --status skip --reason "..."`.
+   - Skipping a step for a reason the engine cannot see (e.g. tests already provided by QA): `kit.py log ... --status skip --reason "..."`. Skipping lint also needs `--workdir <W> --base <ref>` and covers only the files as they are then.
 3. Steps whose `when` looks at the diff need `--base <ref>`; run them after the code exists.
 4. End: `kit.py report --task-dir <T> --lang <vi|en>` (`vi` when the user writes Vietnamese) prints tokens, time and cost per run. Paste its output unchanged at the end of your final report, every time, also when the run stopped early: the user follows cost-effectiveness with it. If repeated rounds or failed attempts take more than about a third of the cost, add one line on the cause and how to avoid it next time (e.g. a clearer spec, a smaller size). `--details` adds reason, effort and diversity.
 
