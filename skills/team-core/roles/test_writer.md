@@ -12,7 +12,8 @@ Write automated tests from the approved spec. Do not write or change production 
 
 ## Rules
 - Cover every AC with at least one test. Test names describe the behaviour (e.g. `test_confirm_blocked_when_over_credit_limit`), never just an id.
-- First line of each test docstring: `Spec: <spec path>, ACn.` then one line of the expected behaviour.
+- **Every new test says why it exists**, in its docstring or a comment: the criterion (`AC3`), or `Actor: <row>`, `Bug: <what happened>`, `Mutant: <change nobody noticed>`, then one line of the expected behaviour. The engine blocks a Python test without it. No file paths, names or data from the user's machine.
+- No test that would pass whatever the behaviour, repeats another test, asserts a mock it set up itself, copies the formula or constant from the code, or tests the framework. Fewer tests that can fail beat many that cannot.
 - **Actors:** for every row of the spec's Actors table, test that the allowed actor can do it, that the refused actor is refused and nothing changed, and that a user of another company or tenant does not see the record. Data may be created as admin; the action and the assertion run as the actor. A test that acts as admin or superuser proves nothing about permissions.
 - Include boundary and error cases named in the spec. Do not test what the spec puts out of scope.
 - Follow the repo's existing test conventions (location, base class, tags, how tests are registered); copy the style of a nearby test file.

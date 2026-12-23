@@ -2,6 +2,19 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); the plugin version in `.claude-plugin/` must match the top entry.
 
+## [0.9.0] - 2026-12-23
+
+### Added
+- `kit.py lint`: blocks linter problems on changed lines and only counts older ones. Finds Ruff, Flake8 and ESLint; any other linter through `--cmd`. A repo without a linter goes on, with a note to ask the user. No AI call.
+- Every new Python test needs a reason (criterion, actor, past bug or mutant) in its docstring or a comment. `kit.py lint` and `kit.py ready` name the ones without. Other languages: the reviewer checks.
+- `answers` on a question step: the number of answered questions `decisions.md` must hold. `test_reasons` on a workflow.
+
+### Changed
+- `team-code` asks before it writes the spec, from size S (1 to 3 questions) up. L and XL ask again after the critique. Tests and code do not start without a real answer.
+- Green and every review need a passing lint run on the current files.
+- A test that only repeats the code is a major finding.
+- A second finding of the same kind: the lead proposes a lint rule, the user decides.
+
 ## [0.8.1] - 2026-12-23
 
 ### Added

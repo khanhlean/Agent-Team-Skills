@@ -67,7 +67,7 @@ The agent team (`team-*`) needs at least one AI CLI on `PATH`, and works best wi
 
 | Skill | What it does | Gate |
 |---|---|---|
-| [`team-code`](skills/team-code/SKILL.md) | Feature / bug through diagnose → spec → critique → grill → tests → code → mutation → break → review → security, sized XS to XL | Tests (TDD), proven by mutation testing |
+| [`team-code`](skills/team-code/SKILL.md) | Feature / bug through diagnose → grill → spec → critique → tests → code → lint → mutation → break → review → security, sized XS to XL | Tests (TDD), proven by mutation testing |
 | [`team-ops`](skills/team-ops/SKILL.md) | Infra change or live incident: evidence → diagnosis → runbook with rollback → review → approval → execute → verify | Real verify signal, user approval |
 | [`team-ai`](skills/team-ai/SKILL.md) | Change a prompt, RAG pipeline, guardrail or model, driven by evals for the parts it touches only: attacks and over-blocking for guardrails, scenarios for agent behaviour, golden set with holdout for answers; sized XS to L | Before/after numbers |
 | [`team-data`](skills/team-data/SKILL.md) | Reports, SQL views, dashboards, KPIs | Reconciliation against source of truth |

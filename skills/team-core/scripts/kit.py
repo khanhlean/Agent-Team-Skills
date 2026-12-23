@@ -10,6 +10,8 @@
   python kit.py log --task-dir T --workflow code --step code --vendor claude --lead claude
                 [--status ok|skip] --reason "..."
   python kit.py check code green --level M --workdir W --task-dir T --base REF --cmd "<test command>"   (red|green, run by the engine)
+  python kit.py lint code --level M --workdir W --task-dir T --base REF [--cmd "<linter> {files}"]
+                (blocks problems on changed lines and new tests without a reason; without --cmd it finds Ruff, Flake8 or ESLint)
   python kit.py mutate code --level M --workdir W --task-dir T --base REF --cmd "<narrow test command>" [--max 10]
                 (breaks the changed lines on purpose, one at a time; lists what no test noticed)
   python kit.py explain --task-dir T --mutant m3 --reason "..."   (why a surviving change does not matter)
@@ -38,6 +40,7 @@ import base64
 import contextlib
 import datetime
 import fnmatch
+import functools
 import glob
 import hashlib
 import json
@@ -54,6 +57,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mutation  # noqa: E402
+import static_checks  # noqa: E402
 
 KIT = Path(__file__).resolve().parent.parent
 ACCESS = ("read-only", "write-tests", "write-code")
@@ -61,7 +65,7 @@ EFFORTS = ("low", "medium", "high")
 WHEN_KEYS = {"paths", "diff_regex", "ask_user"}
 TOKEN_KEYS = ("new", "cached", "out")
 EXIT_FAIL, EXIT_USAGE, EXIT_SKIP, EXIT_ASK, EXIT_BLOCKED = 1, 2, 10, 11, 12
-CHECKS = ("red", "green", "mutation")
+CHECKS = ("red", "lint", "green", "mutation")
 MAX_MUTANTS = 10
 # not code: 'kit.py mutate' leaves these alone. Any other file it cannot change goes to a person, who has to look at its tests
 NOT_CODE = {".md", ".rst", ".txt", ".json", ".jsonl", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".conf", ".csv", ".tsv", ".xml", ".html", ".htm", ".css",
@@ -249,6 +253,8 @@ def validate(cfg):
                 errs.append(ws + "needs must be a non-empty list of files, on a lead step")
             if "sections" in s and not (isinstance(s["sections"], dict) and set(s["sections"]) <= set(s.get("needs") or [])):
                 errs.append(ws + "sections must map files listed in needs to section names")
+            if "answers" in s and (type(s["answers"]) is not int or s["answers"] < 1 or "decisions.md" not in (s.get("needs") or [])):
+                errs.append(ws + "answers must be an integer >= 1, on a step that needs decisions.md")
             when = s.get("when") or {}
             errs += [ws + "when has unknown key: %s" % k for k in set(when) - WHEN_KEYS]
             for rx in when.get("diff_regex") or []:
@@ -586,10 +592,14 @@ def missing_answers(wf, step, level, task):
             p = Path(task) / name
             text = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
             if not text.strip():
-                out.append("step %s: %s is missing" % (s["id"], name))
+                out.append("step %s: %s is missing%s" % (s["id"], name, " (needs %d answered question(s))" % s["answers"] if s.get("answers") and name == "decisions.md" else ""))
                 continue
             if name == "decisions.md" and not all(section(text, h) is not None for h in ("Asked", "Defaults")):
                 out.append("step %s: decisions.md needs the sections '## Asked' and '## Defaults'" % s["id"])
+            if name == "decisions.md" and s.get("answers"):
+                have = static_checks.answered(section(text, "Asked") or "")
+                if have < s["answers"]:
+                    out.append("step %s: decisions.md has %d answered question(s) under '## Asked', needs %d" % (s["id"], have, s["answers"]))
             for h in (s.get("sections") or {}).get(name, []):
                 if not re.sub(r"^#.*$", "", section(text, h) or "", flags=re.M).strip():  # subheadings alone are not an answer
                     out.append("step %s: %s needs a filled section '## %s'" % (s["id"], name, h))
@@ -624,6 +634,37 @@ def no_actor_test(cfg, wf, level, stacks, root, task, base):
     tests = [n for n, sha in changes(root, task, base).items() if sha and is_test(n, cfg)]
     lines = [re.sub(r"(^|\s)(#|//).*", "", ln) for n in tests for ln in added_lines(root, task, base, n).values()]  # no comments
     return not any(re.search(x, ln) for ln in lines for x in rx)
+
+
+def base_bytes(root, base, name):
+    """Content of a file at base, or None when it was not there."""
+    if not git(root, "ls-tree", "--name-only", base, "--", name).strip():
+        return None
+    return subprocess.run(["git", "-C", str(root), "show", "%s:%s" % (base, name)], capture_output=True).stdout
+
+
+def tests_without_reason(cfg, wf, root, task, base):
+    """(['file: test'], [test files that are not valid Python]) for the new Python tests of the change."""
+    if not wf.get("test_reasons"):
+        return [], []
+    files = {n: sha for n, sha in changes(root, task, base).items() if n.endswith(".py") and is_test(n, cfg)}
+    before = {n: base_bytes(root, base, n) for n in files}
+    return static_checks.without_reason({n: (root / n).read_bytes() for n, sha in files.items() if sha and (root / n).is_file()},
+                                        {n: b for n, b in before.items() if b is not None})
+
+
+def lint_missing(wf, step, level, log, tree):
+    """Why the lint before this step does not cover the current files, or None."""
+    for s in steps_at(wf, level):
+        if s["id"] == step["id"]:
+            return None
+        if s.get("check") == "lint":
+            last = next((e for e in reversed(log) if e.get("step") == s["id"]), None)
+            if not last or last["status"] not in ("ok", "skip"):
+                return "%s: no passing run of 'kit.py lint'" % s["id"]
+            if last.get("tree") != tree:
+                return "%s: files changed after %s (or it had another --base)" % (s["id"], "it was skipped" if last["status"] == "skip" else "the last run of 'kit.py lint'")
+    return None
 
 
 # ---------- mutation: the file under change is always put back ----------
@@ -1423,7 +1464,7 @@ def cmd_plan(a, cfg):
         cond = "; ".join("%s=%s" % (k, when[k]) for k in sorted(when))
         if "lead" in s:
             marks = [" [gate:%s]" % s["gate"]] if s.get("gate") else []
-            marks += [" [kit.py mutate]" if s["check"] == "mutation" else " [kit.py check: %s]" % s["check"]] if s.get("check") else []
+            marks += [{"mutation": " [kit.py mutate]", "lint": " [kit.py lint]"}.get(s["check"], " [kit.py check: %s]" % s["check"])] if s.get("check") else []
             marks += [" [must leave: %s]" % ", ".join(s["needs"])] if s.get("needs") else []
             print("%d. %s [lead]%s %s" % (n, s["id"], "".join(marks), s["lead"]))
             continue
@@ -1507,6 +1548,10 @@ def cmd_check(a, cfg):
     task.mkdir(parents=True, exist_ok=True)
     root, log = git_root(workdir), state_dir(task) / ("%s.check.log" % step["id"])
     repair(root)
+    late = lint_missing(wf, step, a.level, read_log(task), tree_id(root, task, a.base))
+    if late:
+        print("BLOCKED: %s. It is cheaper than the tests, so it goes first." % late)
+        return EXIT_BLOCKED
     start = time.time()
     rc = run_shell(a.cmd_line, workdir, log, cfg["policy"]["timeout_minutes"] * 60)
     text = log.read_text(encoding="utf-8", errors="replace")
@@ -1528,6 +1573,70 @@ def cmd_check(a, cfg):
     if want == "red" and not why:
         print("Read the output: the new tests must fail because the behaviour is missing, not because of a typo or a broken import.")
     return EXIT_BLOCKED if why else 0
+
+
+def cmd_lint(a, cfg):
+    """Problems on changed lines, and new tests without a reason. No AI call."""
+    wf = cfg["workflows"].get(a.workflow)
+    step = next((s for s in wf["steps"] if s.get("check") == "lint"), None) if wf else None
+    if not step or a.level not in wf["levels"]:
+        raise KitError("needs a workflow with a lint step and a level of that workflow")
+    task, workdir = Path(a.task_dir).resolve(), Path(a.workdir).resolve()
+    root = git_root(workdir)
+    if not root:
+        raise KitError("lint needs a git repo")
+    repair(root)
+    real, log, start, tree = root.resolve(), state_dir(task) / "lint.log", time.time(), tree_id(root, task, a.base)
+    changed = sorted(n for n, sha in changes(root, task, a.base).items() if sha and (root / n).is_file())
+    names = [os.path.relpath(real / n, workdir) for n in changed]
+    touched = set(changed)
+
+    def resolve(name):
+        p = os.path.join(workdir, name)
+        try:
+            return Path(p).resolve().relative_to(real).as_posix() if os.path.isfile(p) else None
+        except (ValueError, OSError):
+            return None
+
+    added = functools.lru_cache(None)(lambda name: added_lines(root, task, a.base, name))
+    stop, new, older = [], [], 0
+    tools = ["--cmd"] if a.cmd_line else static_checks.configured_linters(root)
+    for tool in tools:
+        if a.cmd_line:
+            cmd = "" if "{files}" in a.cmd_line and not names else a.cmd_line.replace("{files}", static_checks.quote(names))
+        else:
+            cmd = static_checks.linter_command(tool, root, names)
+        if not cmd:
+            stop += ["%s is configured in this repo but not installed here: install it, or give the command with --cmd" % tool] if cmd is None else []
+            continue
+        rc = run_shell(cmd, workdir, log, cfg["policy"]["timeout_minutes"] * 60)
+        text = log.read_text(encoding="utf-8", errors="replace")
+        found = static_checks.problems(text, resolve)
+        fresh = [x for x in found if x[0] in touched and x[1] in added(x[0])]
+        older += len(found) - len(fresh)
+        if rc == 0:
+            continue
+        new += [x[2] for x in fresh]
+        if rc == "timeout":
+            stop.append("%s: timeout" % tool)
+        elif not found or rc < 0 or rc > 125 or not a.cmd_line and rc != 1:  # above 125: killed or not started. 1 = problems found, for the linters known here
+            print("\n".join(text.splitlines()[-30:]))
+            stop.append("%s failed (exit %s) and its output cannot be trusted: the command did not run, or prints no 'file:line: text'" % (tool, rc))
+    missing = tests_without_reason(cfg, wf, root, task, a.base)[0]
+    if tree_id(root, task, a.base) != tree:  # the linter never saw them
+        stop.append("files changed while lint was running")
+    bad = bool(stop or new or missing)
+    append_log(task, step=step["id"], role=None, vendor=None, level=a.level, status="fail" if bad else "ok", check="lint", tools=tools, cmd=a.cmd_line,
+               new=len(new), older=older, no_reason=missing, seconds=round(time.time() - start), tree=tree)
+    for title, items in (("Problems on changed lines", new), ("New tests without a reason (AC number, or 'Actor:', 'Bug:', 'Mutant:' in the docstring or a comment)", missing)):
+        if items:
+            print("%s:\n%s" % (title, "\n".join("- " + x for x in items)))
+    if older:
+        print("%d older problem(s) on lines this change did not touch: not blocking" % older)
+    if not tools:
+        print("NO LINT: this repo has no linter the engine knows. Ask the user whether to add one; the work goes on meanwhile.")
+    print("BLOCKED: %s" % ("; ".join(stop) or "fix these, then run it again") if bad else "OK: lint")
+    return EXIT_BLOCKED if bad else 0
 
 
 def cmd_mutate(a, cfg):
@@ -1668,6 +1777,14 @@ def cmd_ready(a, cfg):
                     person.append("%s was skipped: %s" % (sid, reds[-1].get("reason")))
                 elif not reds or reds[-1]["status"] != "ok":
                     blocked.append("%s: no failing test run recorded between the current tests and the code" % sid)
+            elif step["check"] == "lint":
+                late = lint_missing({"steps": [step]}, {"id": None}, a.level, log, tree)
+                if late:
+                    blocked.append(late)
+                elif last["status"] == "skip":
+                    person.append("%s was skipped: %s" % (sid, last.get("reason")))
+                elif not last["tools"]:
+                    notes.append("%s: NO LINT, the repo has no linter" % sid)
             elif not last or last["status"] != "ok":
                 blocked.append("%s: no passing test run recorded by 'kit.py check'" % sid)
             elif last.get("tree") != tree:
@@ -1704,6 +1821,9 @@ def cmd_ready(a, cfg):
     (blocked if has_test_writer(cfg, wf, a.level) else person).extend("test changed after it was locked: " + x for x in lock_problems(root, task))
     if no_actor_test(cfg, wf, a.level, stacks, root, task, a.base):
         person.append("the spec names actors, but no added test runs as a normal user (everything may run as admin)")
+    missing, broken = tests_without_reason(cfg, wf, root, task, a.base)
+    blocked += ["new test without a reason: " + x for x in missing]
+    person += ["test file is not valid Python, its tests could not be read: " + x for x in broken]
     need = below_floor(cfg, wf, a.level, stacks, workdir, a.base)
     if need:
         person.append("the diff needs a size of at least %s, it ran as %s" % (need, a.level))
@@ -1772,6 +1892,10 @@ def cmd_run(a, cfg):
         missing = missing_answers(wf, step, a.level, task)
         if missing:
             print("BLOCKED: %s. Ask the user first (grilling skill), then rerun." % "; ".join(missing))
+            return EXIT_BLOCKED
+        late = role.get("verdict") and lint_missing(wf, step, a.level, read_log(task), tree_id(git_root(workdir), task, a.base))
+        if late:
+            print("BLOCKED: %s. Run it before paying for a review." % late)
             return EXIT_BLOCKED
     if not a.role and a.base:
         need = below_floor(cfg, wf, a.level, stack, workdir, a.base)
@@ -1859,6 +1983,8 @@ def cmd_log(a, cfg):
     wf, step = get_step(cfg, a.workflow, a.step)
     task = Path(a.task_dir).resolve()
     task.mkdir(parents=True, exist_ok=True)
+    if not a.reason.strip():
+        raise KitError("--reason is empty")
     entry = dict(step=step["id"], role=step.get("role"), level=a.level, status=a.status, reason=a.reason)
     if a.status == "ok":
         if "role" not in step:
@@ -1878,6 +2004,11 @@ def cmd_log(a, cfg):
             print("BLOCKED: %s. Ask the user first (grilling skill), then log again." % "; ".join(missing))
             return EXIT_BLOCKED
         entry.update(vendor=a.vendor, mode="inline")
+    elif step.get("check") == "lint":  # only the files of this moment are excused
+        root = git_root(Path(a.workdir).resolve()) if a.workdir and a.base else None
+        if not root:
+            raise KitError("skipping lint needs --workdir (a git worktree) and --base: the skip covers only the files as they are now")
+        entry["tree"] = tree_id(root, task, a.base)
     append_log(task, **entry)
     print("logged: %s %s" % (step["id"], a.status))
     return 0
@@ -1995,6 +2126,8 @@ def main(argv=None):
     p.add_argument("--vendor")
     p.add_argument("--lead")
     p.add_argument("--status", choices=("ok", "skip"), default="ok")
+    p.add_argument("--workdir", help="needed to skip lint, with --base")
+    p.add_argument("--base")
     p = sub.add_parser("check", help="run the test command of a red/green step and record the result")
     p.add_argument("workflow")
     p.add_argument("step")
@@ -2002,6 +2135,11 @@ def main(argv=None):
         p.add_argument(f, required=True)
     p.add_argument("--cmd", dest="cmd_line", required=True, help="test command, run through the shell in --workdir")
     p.add_argument("--base", help="commit the change started from (default HEAD)")
+    p = sub.add_parser("lint", help="problems on changed lines, and new tests without a reason")
+    p.add_argument("workflow")
+    for f in ("--level", "--workdir", "--task-dir", "--base"):
+        p.add_argument(f, required=True)
+    p.add_argument("--cmd", dest="cmd_line", help="lint command, {files} = the changed files (default: the linter configured in the repo)")
     p = sub.add_parser("mutate", help="break the changed lines on purpose and list what no test notices")
     p.add_argument("workflow")
     for f in ("--level", "--workdir", "--task-dir", "--base"):
@@ -2061,7 +2199,7 @@ def main(argv=None):
             errs = validate(cfg)
             if errs:
                 raise KitError("config error, run 'kit.py validate': " + errs[0])
-        return {"validate": cmd_validate, "plan": cmd_plan, "run": cmd_run, "log": cmd_log, "check": cmd_check, "mutate": cmd_mutate, "explain": cmd_explain, "ready": cmd_ready,
+        return {"validate": cmd_validate, "plan": cmd_plan, "run": cmd_run, "log": cmd_log, "check": cmd_check, "lint": cmd_lint, "mutate": cmd_mutate, "explain": cmd_explain, "ready": cmd_ready,
                 "report": cmd_report, "score": cmd_score, "blind": cmd_blind, "panel": cmd_panel, "agree": cmd_agree,
                 "aggregate": cmd_aggregate}[a.cmd](a, cfg)
     except (KitError, OSError, ValueError) as e:

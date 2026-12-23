@@ -32,7 +32,7 @@ Goal: turn a fuzzy plan into decisions the user has explicitly made, so nobody g
 
 ## Stopping
 
-Stop when every remaining point either has an answer or a stated default the user accepted, or when the user says stop. Never stop because you have asked "enough": the list decides, not a number. Nothing to ask is possible, but then the user still sees the defaults and confirms them.
+Stop when every remaining point either has an answer or a stated default the user accepted, or when the user says stop. Never stop because you have asked "enough": the list decides, not a number. A workflow may set a range (`team-code` size S: 1 to 3 questions): ask the most expensive ones, and if more than that are open, say the task is bigger than its size. Nothing to ask is possible, but then the user still sees the defaults and confirms them; where the workflow needs an answer, ask about the assumption that would cost most if wrong.
 
 ## Output
 
@@ -45,6 +45,9 @@ Write `decisions.md` in the task folder (in a team workflow the engine refuses t
 
 ## Defaults
 - <area>: <default chosen> (why it is safe)
+
+## After critique
+(only when a workflow asks again after a review of the spec: the same table, or "None: <why>")
 ```
 
 Record only answers the user really gave. Show the Defaults list to the user so they can veto any of them in one pass.
