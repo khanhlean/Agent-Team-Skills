@@ -22,7 +22,7 @@ class Workflow(unittest.TestCase):
         """
         wf = kit.load()["workflows"]["code"]
         order = ("diagnose grill spec spec_critique architecture follow_up approve tests red "
-                 "code lint green mutation break review security bring_back").split()
+                 "code lint green verify mutation break review security bring_back").split()
         self.assertEqual([s["id"] for s in wf["steps"]], order)
         steps = {s["id"]: s for s in wf["steps"]}
         for name, levels, file in (("grill", "S M L XL", "decisions.md"), ("spec", "S M L XL", "spec.md"),

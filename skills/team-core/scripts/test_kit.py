@@ -14,6 +14,7 @@ import kit  # noqa: E402
 
 _STATE = tempfile.TemporaryDirectory()  # engine log/stdout must not go to ~ during tests
 os.environ["TEAM_CORE_STATE"] = _STATE.name
+os.environ.pop("CLAUDE_CODE_SESSION_ID", None)  # never read the transcript of the session that runs the tests
 os.environ.pop("TEAM_CORE_DATA", None)  # never write test rows into the real leaderboard worktree
 
 # Fake vendor: reads the prompt file from "from <path> and follow", takes the "Output file:" line, writes the result.
@@ -164,7 +165,7 @@ class Validate(unittest.TestCase):
         wf = kit.load()["workflows"]["code"]
         ids = lambda lv: [s["id"] for s in wf["steps"] if lv in s.get("levels", [lv])]
         self.assertEqual(list(wf["levels"]), ["XS", "S", "M", "L", "XL"])
-        self.assertEqual(ids("XS"), ["diagnose", "code", "lint", "green", "review", "security", "bring_back"])
+        self.assertEqual(ids("XS"), ["diagnose", "code", "lint", "green", "verify", "review", "security", "bring_back"])
         self.assertEqual(set(ids("S")) - set(ids("XS")), {"grill", "spec"})
         self.assertEqual(set(ids("M")) - set(ids("S")), {"approve", "tests", "red", "mutation", "break"})
         self.assertEqual(set(ids("L")) - set(ids("M")), {"spec_critique", "architecture", "follow_up"})

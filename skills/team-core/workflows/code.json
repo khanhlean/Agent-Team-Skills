@@ -1,6 +1,6 @@
 {
   "name": "code",
-  "description": "Tested code changes, TDD: (diagnose) -> grill -> spec -> critique -> tests -> code -> lint -> mutation -> (break) -> review -> (security). Framework-agnostic: framework knowledge lives in stacks/, environment details in the team-code skill.",
+  "description": "Tested code changes, TDD: (diagnose) -> grill -> spec -> critique -> tests -> code -> lint -> verify -> mutation -> (break) -> review -> (security). Framework-agnostic: framework knowledge lives in stacks/, environment details in the team-code skill.",
   "levels": {
     "XS": "Small fix with a known cause: 1 module, ~30 changed lines or fewer, no new field/model, no migration, no data fix, no high-risk change (see L); only reading or displaying such data is fine.",
     "S": "Small feature or fix whose open points fit in 1 to 3 questions: 1 module, new fields allowed, no migration, no data fix, no high-risk change (see L); only reading or displaying such data is fine.",
@@ -28,6 +28,7 @@
     {"id": "code", "role": "coder", "output": "code_report.md"},
     {"id": "lint", "check": "lint", "lead": "Run 'kit.py lint code' (no AI call). It blocks problems on changed lines and new tests without a reason; older problems are only counted. NO LINT: tell the user in the report and ask whether to add a linter. Run it again after every change, before green and before each review."},
     {"id": "green", "check": "green", "lead": "Run the full test command with 'kit.py check code green'. If red, fix it in a rework round (rules and limit in the team-code skill)."},
+    {"id": "verify", "check": "verify", "lead": "Run 'kit.py verify code' (no AI call): the repo's own script starts the real app in isolation and checks the spec. NO VERIFY: say so in the report and ask whether to add one."},
     {"id": "mutation", "check": "mutation", "lead": "Run 'kit.py mutate code' with the narrow test command. For each change no test noticed: add a test that fails for it, or record why it does not matter with 'kit.py explain'. After adding tests, run green and mutate again.", "levels": ["M", "L", "XL"]},
     {"id": "break", "role": "test_breaker", "output": "break_report.md", "levels": ["M", "L", "XL"], "always_levels": ["L", "XL"],
      "when": {

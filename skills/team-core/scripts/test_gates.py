@@ -409,7 +409,7 @@ class ShippedConfig(unittest.TestCase):
         cfg = kit.load()
         self.assertEqual({n for n, r in cfg["roles"].items() if r.get("verdict")}, {"code_reviewer", "security_reviewer", "change_reviewer", "test_breaker"})
         wf = cfg["workflows"]["code"]
-        self.assertEqual({s["id"]: s["check"] for s in wf["steps"] if "check" in s}, {"red": "red", "lint": "lint", "green": "green", "mutation": "mutation"})
+        self.assertEqual({s["id"]: s["check"] for s in wf["steps"] if "check" in s}, {"red": "red", "lint": "lint", "green": "green", "verify": "verify", "mutation": "mutation"})
         self.assertEqual(wf["auto_merge"], ["XS", "S", "M"])
 
     def test_validate_rejects_broken_gates(self):
