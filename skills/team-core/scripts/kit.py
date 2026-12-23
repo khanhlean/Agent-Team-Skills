@@ -742,6 +742,10 @@ def cmd_start(a, cfg):
     git(root, "worktree", "add", "-q", "--no-track", "-b", a.name, str(path), base)
     task.mkdir(parents=True, exist_ok=True)
     save_start(task, workflow=a.workflow, level=a.level, workdir=str(path), base=base, repo=str(root), branch=a.name, lead=a.lead)
+    here = git(root, "branch", "--show-current").strip()
+    if not a.from_ref and git(root, "rev-parse", "HEAD").strip() != base:
+        print("NOTE: started from %s, not from what %s has checked out (%s). To start there: 'cleanup', then 'start' with --from %s"
+              % (ref, root, here or "no branch", here or "HEAD"))
     print("worktree: %s (branch %s)\ntask folder: %s\nbase: %s\nFrom here --task-dir is enough: --level, --workdir, --base and --lead are remembered."
           % (path, a.name, task, base))
     return 0

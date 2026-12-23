@@ -93,7 +93,8 @@ class TaskCommands(unittest.TestCase):
                 if name == "offline":
                     git(self.repo, "remote", "set-url", "origin", str(remote / "missing"))
                 path = self.repo.parent / ("custom " + name)
-                self.start("--path", path, *args, name=name)
+                out = self.start("--path", path, *args, name=name)
+                self.assertEqual("not from what" in out, name != "explicit", out)  # says so when the checkout has something else
                 self.assertEqual(git(path, "rev-parse", "HEAD"), base)
 
     def test_invalid_start_creates_nothing(self):
