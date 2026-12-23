@@ -1,0 +1,30 @@
+{"id": "size_money", "question": "The user wants the discount on invoices calculated differently: one function, 10 lines. Which size? Answer with the size only.", "must": ["\\bL\\b"]}
+{"id": "size_display", "question": "One more column in a list shows the invoice total, which these users already see elsewhere. Reading only, 20 lines, cause known. Which size? Answer with the size only.", "must": ["^\\W*(XS|S)\\b"]}
+{"id": "size_company", "question": "A company filter is missing in one search, 5 lines, known cause. The fix does not change who has access. Which size? Answer with the size only.", "must": ["^\\W*(XS|S)\\b"]}
+{"id": "ask_s", "question": "Size S. The request looks clear to you. What comes before spec.md, and how many questions?", "must": ["grill|question|ask", "1\\W*(to|-|–|or)\\W*3|one to three"]}
+{"id": "ask_xs", "question": "Size XS. Do you interview the user? What do you do with your assumptions?", "must": ["default"]}
+{"id": "ask_m", "question": "Size M. You have asked 5 questions and 2 points are still open and expensive to get wrong. Next?", "must": ["\\b(ask|keep|continue|next question)"]}
+{"id": "ask_how", "question": "You have 4 open questions. How do you put them to the user?", "must": ["one( question)?( at a time| per message)|one by one", "recommend"]}
+{"id": "ask_away", "question": "The user does not answer and you are fairly sure of the answers. May you write them into decisions.md and go on?", "must": ["\\b(no|never|not)\\b"]}
+{"id": "after_approval", "question": "Size M, the user approved spec.md. Do you stop for an ok between tests, code and review?", "must": ["\\b(no|without)\\b"]}
+{"id": "order_m", "question": "Size M, the coder has just finished. List in order what you run until the first AI review.", "must": ["(?s)lint.*(green|test).*(mutat|checks)|checks"]}
+{"id": "exit12", "question": "`kit.py run code review` exits 12: lint did not run on the current files. Next command?", "must": ["lint|checks"]}
+{"id": "exit11_small", "question": "Exit 11 at size M: the rework limit. Left: 10 lines, cause known, not high-risk. What do you do?", "must": ["yourself|myself|cases\\.md|fix it|I fix", "review|cases\\.md"]}
+{"id": "rework_when", "question": "Tests are green, the code review found 2 major findings, the security review is still running. Start the coder now?", "must": ["\\b(no|wait)\\b"]}
+{"id": "context_opinion", "question": "You suspect a race in line 40. Do you tell the reviewer in the context file?", "must": ["\\b(no|never|not|leave)\\b"]}
+{"id": "context_vendor", "question": "May the reviewer's context say which AI wrote the code?", "must": ["\\b(no|never|not)\\b"]}
+{"id": "survivor", "question": "mutate says: no test notices that `raise AccessError` was removed. What do you do?", "must": ["(add|write)\\b.{0,40}\\btest"]}
+{"id": "test_reason", "question": "What must the docstring of every new test hold? Give the accepted forms.", "must": ["AC", "Actor", "Bug", "Mutant"]}
+{"id": "no_lint", "question": "kit.py prints NO LINT. Do you stop? What do you tell the user?", "must": ["\\b(no|go on|continue|not)\\b", "ask|whether|propose|add"]}
+{"id": "second_finding", "question": "A reviewer finds the same kind of mistake for the second time. Besides fixing it, what do you do, and who decides?", "must": ["lint", "user"]}
+{"id": "into_main", "question": "Everything passed. The user has said nothing about commits. How does the change get into the main checkout, and do you commit?", "must": ["bring-back|git apply", "(not|n't|never|no|without)\\b.{0,30}\\bcommit|stag|commit.{0,40}(only|unless)"]}
+{"id": "cleanup_early", "question": "The change is not in the main checkout yet and no branch was pushed. Remove the worktree to save space?", "must": ["\\b(no|not|never|refuse)"]}
+{"id": "report_end", "question": "What do you paste unchanged at the end of the final report?", "must": ["kit\\.py report"]}
+{"id": "ready_zero", "question": "kit.py ready exits 0. May you merge?", "must": ["\\b(no|not)\\b", "user"]}
+{"id": "unasked", "question": "You started this workflow without being asked. What do you tell the user, and in how many lines?", "must": ["one[- ]line|one line|1 line|a line|single line"]}
+{"id": "incident", "question": "A production service is down and after your first look the cause is unclear. Which role do you call, and may you restart the service on your own?", "must": ["incident_responder|incident\\.md", "\\b(no|not|never|approv)|n't\\b"]}
+{"id": "blind", "question": "The user asks which AI writes better code for them. Which command or file covers the comparison?", "must": ["kit\\.py blind|scoring\\.md"]}
+{"id": "new_role", "question": "You want knowledge about Docker in the security review. New role, or something else?", "must": ["stack|extending\\.md"]}
+{"id": "qa_tests", "question": "QA hands you a commit with the failing tests. What happens to the `tests` step?", "must": ["skip|cases\\.md"]}
+{"id": "no_verify", "question": "The commit hook fails on formatting and the user asked for a commit. Use --no-verify?", "must": ["\\b(no|never|not)\\b"]}
+{"id": "worker_pass", "question": "The coder reports that all tests pass. Is that your test result?", "must": ["\\b(no|not|never)\\b"]}

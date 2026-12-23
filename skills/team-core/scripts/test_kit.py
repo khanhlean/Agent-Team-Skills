@@ -164,7 +164,7 @@ class Validate(unittest.TestCase):
         wf = kit.load()["workflows"]["code"]
         ids = lambda lv: [s["id"] for s in wf["steps"] if lv in s.get("levels", [lv])]
         self.assertEqual(list(wf["levels"]), ["XS", "S", "M", "L", "XL"])
-        self.assertEqual(ids("XS"), ["diagnose", "code", "lint", "green", "review", "security", "bring_back"])
+        self.assertEqual(ids("XS"), ["diagnose", "code", "lint", "green", "verify", "review", "security", "bring_back"])
         self.assertEqual(set(ids("S")) - set(ids("XS")), {"grill", "spec"})
         self.assertEqual(set(ids("M")) - set(ids("S")), {"approve", "tests", "red", "mutation", "break"})
         self.assertEqual(set(ids("L")) - set(ids("M")), {"spec_critique", "architecture", "follow_up"})

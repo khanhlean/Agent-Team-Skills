@@ -5,48 +5,30 @@ description: "Turn a vague request, ticket or conversation into a short, testabl
 
 # To spec
 
-A spec is good when two different engineers would build roughly the same thing from it, and a tester could check it without asking the author.
+Good when two engineers would build roughly the same thing from it, and a tester could check it without asking the author.
 
-## Steps
-
-1. **Collect** what exists: the request, linked tickets, chat history, the relevant code and data model. Note facts vs. assumptions.
-2. **Find the decisions.** List what is unclear or could go two ways. Settle the expensive ones with the user using the `grilling` skill (one question at a time, each with a recommendation). Cheap ones: pick a sensible default and record it.
-3. **Write** `spec.md` (or where the user keeps specs) with the template below. Keep it as short as the task allows: a small change may be ten lines.
-4. **Self-check**: every acceptance criterion is observable and testable; every non-goal is something someone might reasonably assume is in scope; no solution detail is there unless it is a constraint.
-5. **Hand back** for approval. The approved spec is the contract for implementation and review.
-
-## Template
+1. **Collect** the request, tickets, code and data model. Keep facts apart from assumptions.
+2. **Settle** the expensive open points with the user first, using the `grilling` skill. Record a default for the cheap ones.
+3. **Write** `spec.md`, as short as the task allows; ten lines can be enough.
+4. **Check**: every criterion can be observed and tested from the outside (user, API, data); numbers, not adjectives; every non-goal is something a reader might assume is in; no solution detail unless it is a constraint.
+5. **Hand back** for approval. No code while a blocking question is open.
 
 ```markdown
 # <Title>
-
 ## Problem
-Who is affected, what hurts today, and how we know (evidence, numbers).
-
+Who, what hurts, how we know.
 ## Goal
-One sentence: the outcome, not the implementation.
-
+One sentence: the outcome.
 ## Scope
 - In: …
 - Non-goals: …
-
+## Actors
+| Action | Who may | Who is refused | Whose records |
 ## Acceptance criteria
-1. Given <context>, when <action>, then <observable result>.
-2. …
-(Cover the main path, edge cases, errors, permissions.)
-
+1. Given <context>, when <action>, then <observable result>. (main path, edges, errors, permissions)
 ## Constraints
-Performance, compatibility, security, data migration, deadlines.
-
 ## Decisions
 | Decision | Choice | Why |
-
 ## Open questions
 Each with an owner and a proposed default.
 ```
-
-## Rules
-
-- Acceptance criteria describe behaviour from the outside (user, API, data), never internal function names.
-- Numbers instead of adjectives: "under 300 ms at p95", not "fast".
-- Do not start implementation from a spec with open blocker questions.

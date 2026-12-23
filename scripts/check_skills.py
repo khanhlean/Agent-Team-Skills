@@ -5,7 +5,7 @@ kit.py validate uses its own lenient parser, so it cannot catch broken YAML. A s
 frontmatter is silently skipped by Claude Code ("Failed to parse frontmatter") and is never invoked.
 
 Rules (Agent Skills spec): frontmatter is valid YAML; name equals the folder name, [a-z0-9-], <= 64 chars;
-description is non-empty, <= 1024 chars. Warns when description > 900 chars (close to the limit).
+description is non-empty, <= 1024 chars; relative links in SKILL.md and docs/ point to files that exist. Warns when description > 900 chars (close to the limit).
 
 Usage: python3 scripts/check_skills.py [skills_dir]   (default: skills/ next to this repo). Exit 1 on error.
 """
@@ -47,6 +47,10 @@ def check_file(path):
         errs.append("description is %d chars > %d" % (len(desc), MAX_DESC))
     elif len(desc) > WARN_DESC:
         warns.append("description is %d chars, close to the %d limit" % (len(desc), MAX_DESC))
+    for doc in [path] + sorted((path.parent / "docs").glob("*.md")):
+        for link in re.findall(r"\]\((?!\w+:|#)([^)#]+)", doc.read_text(encoding="utf-8")):
+            if not (doc.parent / link).exists():
+                errs.append("%s links to %s, which does not exist" % (doc.name, link))
     return errs, warns
 
 

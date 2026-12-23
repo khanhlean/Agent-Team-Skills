@@ -2,6 +2,10 @@
 """kit.py - the team-core engine: validates config, picks vendors, calls a CLI per role, logs, reports.
 
   python kit.py validate
+  python kit.py start code --level M --repo R --name N [--from REF] [--lead claude]   (worktree + branch + task folder; after it the commands
+                below need only --task-dir T: level, workdir, base and lead are remembered)
+  python kit.py checks code --task-dir T [--cmd "<full tests>" --narrow "<narrow tests>"]   (lint, green, verify, mutate; stops at the first failure)
+  python kit.py bring-back --task-dir T   (stages the change in the main checkout)   |   cleanup --task-dir T   (removes the worktree)
   python kit.py plan code --level M [--lead claude] [--workdir W | --stack odoo[,linux]|none]
   python kit.py run code review --level M --workdir W --task-dir T --context C --lead claude
                 [--base REF] [--vendor X --reason "..."] [--stack X[,Y]|none] [--approved] [--dry-run]
@@ -12,6 +16,7 @@
   python kit.py check code green --level M --workdir W --task-dir T --base REF --cmd "<test command>"   (red|green, run by the engine)
   python kit.py lint code --level M --workdir W --task-dir T --base REF [--cmd "<linter> {files}"]
                 (blocks problems on changed lines and new tests without a reason; without --cmd it finds Ruff, Flake8 or ESLint)
+  python kit.py verify code --level M --workdir W --task-dir T --base REF [--cmd "..."]   (runs the repo's verify script on the real app)
   python kit.py mutate code --level M --workdir W --task-dir T --base REF --cmd "<narrow test command>" [--max 10]
                 (breaks the changed lines on purpose, one at a time; lists what no test noticed)
   python kit.py explain --task-dir T --mutant m3 --reason "..."   (why a surviving change does not matter)
@@ -28,6 +33,7 @@
 Environment:
   TEAM_CORE_DATA     scores/leaderboard directory (default: <kit>/data)
   TEAM_CORE_MACHINE  machine id seed for score rows (fallback: AI_SETUP_MACHINE, then hostname+MAC)
+  TEAM_CORE_TASKS    where 'start' puts task folders (default: ~/.team-core/tasks)
   TEAM_CORE_STATE    per-task log/state root (default: ~/.team-core/state; legacy AI_SETUP_STATE also read)
 
 Exit: 0 ok | 1 step failed after the allowed attempts | 2 config/argument error | 10 skipped (condition not met) | 11 needs user approval |
@@ -64,7 +70,8 @@ EFFORTS = ("low", "medium", "high")
 WHEN_KEYS = {"paths", "diff_regex", "ask_user"}
 TOKEN_KEYS = ("new", "cached", "out")
 EXIT_FAIL, EXIT_USAGE, EXIT_SKIP, EXIT_ASK, EXIT_BLOCKED = 1, 2, 10, 11, 12
-CHECKS = ("red", "lint", "green", "mutation")
+CHECKS = ("red", "lint", "green", "verify", "mutation")
+VERIFY_SCRIPTS = ("scripts/verify.py", "verify.py", "scripts/verify.sh", "verify.sh")
 MAX_MUTANTS = 10
 # not code: 'kit.py mutate' leaves these alone. Any other file it cannot change goes to a person, who has to look at its tests
 NOT_CODE = {".md", ".rst", ".txt", ".json", ".jsonl", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".conf", ".csv", ".tsv", ".xml", ".html", ".htm", ".css",
@@ -666,6 +673,165 @@ def lint_missing(wf, step, level, log, tree):
             if last.get("tree") != tree:
                 return "%s: files changed after the last run of 'kit.py lint' (or it had another --base)" % s["id"]
     return None
+
+
+# ---------- a task's own worktree ----------
+
+def git_bytes(root, *args, **kw):
+    """Like git(), for patches: bytes in, bytes out."""
+    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, **kw)
+    if r.returncode:
+        raise KitError("git %s: %s" % (args[0], r.stderr.decode("utf-8", "replace").strip()))
+    return r.stdout
+
+
+def start_path(task):
+    return state_dir(task) / "start.json"
+
+
+def read_start(task):
+    """What 'kit.py start' remembered for this task folder, and the commands of 'kit.py checks'."""
+    return read_json(start_path(task)) if start_path(task).is_file() else {}
+
+
+def save_start(task, **fields):
+    start_path(task).write_text(json.dumps(dict(read_start(task), **fields)), encoding="utf-8")
+
+
+def started(a):
+    """(saved values, root of the worktree) or KitError: these commands only touch what 'start' made."""
+    saved = read_start(a.task_dir)
+    if not saved.get("repo"):
+        raise KitError("no 'kit.py start' for this task folder")
+    root = git_root(saved["workdir"]) if Path(saved["workdir"]).is_dir() else None
+    if not root:
+        raise KitError("the worktree %s is gone" % saved["workdir"])
+    if not saved.get("base") or not git_root(saved["repo"]):
+        raise KitError("the checkout %s is gone" % saved["repo"])
+    repair(root)
+    return saved, root
+
+
+def cmd_start(a, cfg):
+    wf, root = cfg["workflows"].get(a.workflow), git_root(a.repo)
+    if not wf or a.level not in wf["levels"]:
+        raise KitError("no workflow %s with level %s" % (a.workflow, a.level))
+    if not root:
+        raise KitError("%s is not a git repo" % a.repo)
+    git(root, "check-ref-format", "--branch", a.name)
+    slug = a.name.replace("/", "-")
+    path = Path(a.path or root.parent / ("%s-%s" % (root.name, slug))).resolve()
+    tasks = Path(os.environ.get("TEAM_CORE_TASKS") or Path.home() / ".team-core" / "tasks").expanduser()
+    task = Path(a.task_dir or tasks / a.workflow / root.name / slug).resolve()
+    if git(root, "for-each-ref", "refs/heads/" + a.name).strip():
+        raise KitError("branch %s exists" % a.name)
+    if path.exists():
+        raise KitError("%s exists" % path)
+    if task.is_dir() and Path(read_start(task).get("workdir", task / "-")).exists():
+        raise KitError("%s belongs to a task that still has a worktree" % task)
+    ref = a.from_ref
+    if not ref and "origin" in git(root, "remote").split():
+        try:
+            env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+            env.setdefault("GIT_SSH_COMMAND", "ssh -oBatchMode=yes")
+            git_bytes(root, "fetch", "-q", "origin", timeout=120, stdin=subprocess.DEVNULL, env=env)
+        except (KitError, subprocess.TimeoutExpired) as e:
+            print("NOTE: could not fetch, starting from what is here: %s" % e)
+        ref = git(root, "for-each-ref", "--format=%(refname)", "refs/remotes/origin/HEAD").strip()
+    base = git(root, "rev-parse", "--verify", "%s^{commit}" % (ref or "HEAD")).strip()
+    git(root, "worktree", "add", "-q", "--no-track", "-b", a.name, str(path), base)
+    task.mkdir(parents=True, exist_ok=True)
+    save_start(task, workflow=a.workflow, level=a.level, workdir=str(path), base=base, repo=str(root), branch=a.name, lead=a.lead)
+    print("worktree: %s (branch %s)\ntask folder: %s\nbase: %s\nFrom here --task-dir is enough: --level, --workdir, --base and --lead are remembered."
+          % (path, a.name, task, base))
+    return 0
+
+
+def endings_changed(old, new):
+    """True when a text file with one kind of line ending now also has the other kind."""
+    if old is None or new is None or b"\0" in old + new or b"\n" not in old:
+        return False
+    crlf, both = old.count(b"\r\n"), new.count(b"\r\n")
+    return crlf == 0 and both > 0 or crlf == old.count(b"\n") and new.count(b"\n") > both
+
+
+def cmd_bring_back(a, cfg):
+    """The change of the worktree, staged in the checkout it came from: all of it or nothing."""
+    saved, root = started(a)
+    task, repo, base = Path(a.task_dir).resolve(), Path(saved["repo"]), saved["base"]
+    last = next((e for e in reversed(read_log(task)) if e.get("step") == "ready"), None)
+    if not last or last["status"] not in ("ready", "person") or last.get("tree") != tree_id(root, task, base):
+        print("BLOCKED: 'kit.py ready' has not passed for the current files")
+        return EXIT_BLOCKED
+    names = sorted(changes(root, task, base))
+    if not names:
+        print("nothing to bring back")
+        return 0
+    wanted, listed = set(names), git(repo, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all").split("\0")
+    dirty = sorted(x[3:] for x in listed if x[3:] in wanted)
+    if dirty:
+        print("BLOCKED: uncommitted changes in %s: %s" % (repo, ", ".join(dirty)))
+        return EXIT_BLOCKED
+    index = state_dir(task) / "bring_back.index"  # its own index: nothing gets staged in the worktree
+    index.unlink(missing_ok=True)
+    env = dict(os.environ, GIT_INDEX_FILE=str(index))
+    try:
+        git_bytes(root, "read-tree", base, env=env)
+        git_bytes(root, "update-index", "--add", "--remove", "-z", "--stdin", env=env, cwd=str(root), input="\0".join(names).encode() + b"\0")
+        patch = git_bytes(root, "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff", "--cached", "--binary", "--full-index", "--no-renames",
+                          "--no-ext-diff", "--no-textconv", "--no-color", base, env=env)
+    finally:
+        index.unlink(missing_ok=True)
+    try:
+        git_bytes(repo, "apply", "--index", "--whitespace=nowarn", "--check", input=patch)
+    except KitError as e:
+        print("BLOCKED: the change does not fit %s as it is now, nothing was changed there. %s" % (repo, e))
+        return EXIT_BLOCKED
+    git_bytes(repo, "apply", "--index", "--whitespace=nowarn", input=patch)
+    flipped = [n for n in names if (root / n).is_file() and endings_changed(base_bytes(root, base, n), (root / n).read_bytes())]
+    if flipped:
+        print("WARNING: line endings changed (CRLF/LF), put them back unless it was meant: " + ", ".join(flipped))
+    print("staged in %s, not committed: %d file(s)\n%s\nRun the tests there." % (repo, len(names), "\n".join("- " + n for n in names)))
+    return 0
+
+
+def same_file(p, q):
+    """Same content, link or not, and same executable bit (both absent counts as same)."""
+    here = [os.path.lexists(x) for x in (p, q)]
+    if not all(here):
+        return not any(here)
+    return file_sha(p) == file_sha(q) is not None and p.is_symlink() == q.is_symlink() and (
+        os.name == "nt" or p.is_symlink() or (p.stat().st_mode & 0o111 > 0) == (q.stat().st_mode & 0o111 > 0))
+
+
+def cmd_cleanup(a, cfg):
+    """Remove the worktree and its branch, only when nothing in it would be lost."""
+    saved, root = started(a)
+    task, repo, branch = Path(a.task_dir).resolve(), Path(saved["repo"]), saved["branch"]
+
+    def common(where):
+        return Path(where, git(where, "rev-parse", "--git-common-dir").strip()).resolve()
+    if Path(root, git(root, "rev-parse", "--git-dir").strip()).resolve() == common(root) or common(root) != common(repo):
+        raise KitError("%s is not a linked worktree of %s" % (root, repo))
+    if task == root.resolve() or root.resolve() in task.parents:
+        print("BLOCKED: the task folder is inside the worktree and would go with it. Move it first: %s" % task)
+        return EXIT_BLOCKED
+    on = git(root, "branch", "--show-current").strip()
+    if on != branch:
+        print("BLOCKED: the worktree is on %s, not on its branch %s" % (on or "no branch", branch))
+        return EXIT_BLOCKED
+    lost = sorted(n for n in changes(root, task, saved["base"]) if not same_file(root / n, repo / n))
+    refs = set(git(root, "for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes").split()) - {"refs/heads/" + branch}
+    if lost and (changes(root, task, "HEAD") or not refs):
+        print("BLOCKED: nothing removed. Not in %s, and not committed on another or a pushed branch:\n%s" % (repo, "\n".join("- " + n for n in lost)))
+        return EXIT_BLOCKED
+    ignored = [x[3:] for x in git(root, "status", "--porcelain", "-z", "--ignored").split("\0") if x.startswith("!! ")]
+    git(repo, "worktree", "remove", "--force", str(root))
+    git(repo, "branch", "-q", "-D", branch)
+    print("removed the worktree %s and the branch %s. The task folder stays: %s" % (root, branch, task))
+    if ignored:
+        print("Files git ignores went with it: " + ", ".join(ignored[:10]))
+    return 0
 
 
 # ---------- mutation: the file under change is always put back ----------
@@ -1465,7 +1631,7 @@ def cmd_plan(a, cfg):
         cond = "; ".join("%s=%s" % (k, when[k]) for k in sorted(when))
         if "lead" in s:
             marks = [" [gate:%s]" % s["gate"]] if s.get("gate") else []
-            marks += [{"mutation": " [kit.py mutate]", "lint": " [kit.py lint]"}.get(s["check"], " [kit.py check: %s]" % s["check"])] if s.get("check") else []
+            marks += [{"mutation": " [kit.py mutate]", "lint": " [kit.py lint]", "verify": " [kit.py verify]"}.get(s["check"], " [kit.py check: %s]" % s["check"])] if s.get("check") else []
             marks += [" [must leave: %s]" % ", ".join(s["needs"])] if s.get("needs") else []
             print("%d. %s [lead]%s %s" % (n, s["id"], "".join(marks), s["lead"]))
             continue
@@ -1636,6 +1802,60 @@ def cmd_lint(a, cfg):
     return EXIT_BLOCKED if bad else 0
 
 
+def cmd_verify(a, cfg):
+    """Run the repo's own check of the real app. No AI call."""
+    wf = cfg["workflows"].get(a.workflow)
+    step = next((s for s in wf["steps"] if s.get("check") == "verify"), None) if wf else None
+    if not step or a.level not in wf["levels"]:
+        raise KitError("needs a workflow with a verify step and a level of that workflow")
+    task, root = Path(a.task_dir).resolve(), git_root(a.workdir)
+    if not root:
+        raise KitError("verify needs a git repo")
+    repair(root)
+    script = next((n for n in VERIFY_SCRIPTS if (root / n).is_file()), None)
+    cmd = a.cmd_line or script and static_checks.quote([sys.executable if script.endswith(".py") else "sh", script])
+    entry = dict(step=step["id"], role=None, vendor=None, level=a.level, check="verify", cmd=cmd, tree=tree_id(root, task, a.base))
+    if not cmd:
+        append_log(task, status="ok", **entry)
+        print("NO VERIFY: the repo has no %s. Say so in the report and ask whether to add one; the work goes on." % " or ".join(VERIFY_SCRIPTS))
+        return 0
+    log, begin = state_dir(task) / "verify.log", time.time()
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
+    rc = run_shell(cmd, root, log, cfg["policy"]["timeout_minutes"] * 60, env)
+    lines = [ln for ln in log.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()] if log.is_file() else []
+    append_log(task, status="fail" if rc else "ok", exit=rc, last=lines[-1].strip() if lines else "", seconds=round(time.time() - begin), **entry)
+    print("\n".join(lines[-40:]))
+    print("%s: verify, exit=%s, full output: %s" % ("BLOCKED" if rc else "OK", rc, log))
+    return EXIT_BLOCKED if rc else 0
+
+
+def cmd_checks(a, cfg):
+    """The checks that cost no AI call, cheapest first. Stops at the first one that does not pass."""
+    wf = cfg["workflows"].get(a.workflow)
+    if not wf or a.level not in wf["levels"]:
+        raise KitError("no workflow %s with level %s" % (a.workflow, a.level))
+    task = Path(a.task_dir).resolve()
+    cmds = dict(read_start(task).get("cmds") or {}, **{k: v for k, v in (
+        ("green", a.cmd_line), ("mutation", a.narrow), ("lint", a.lint_cmd), ("verify", a.verify_cmd)) if v})
+    steps = {s["check"]: s["id"] for s in steps_at(wf, a.level) if s.get("check")}
+    if "green" in steps and not cmds.get("green"):
+        raise KitError("give the full test command once with --cmd; it is remembered")
+    save_start(task, cmds=cmds)
+    for check, run in (("lint", cmd_lint), ("green", cmd_check), ("verify", cmd_verify), ("mutation", cmd_mutate)):
+        if check not in steps:
+            continue
+        print("== %s" % steps[check], flush=True)
+        cmd = cmds.get(check) or (cmds.get("green") if check == "mutation" else None)
+        if not cmd and check == "mutation":
+            raise KitError("give a test command with --narrow or --cmd")
+        rc = run(argparse.Namespace(**dict(vars(a), step=steps[check], cmd_line=cmd, max=MAX_MUTANTS)), cfg)
+        if rc:
+            print("STOPPED at %s (exit %d): fix it, then run 'kit.py checks' again" % (steps[check], rc))
+            return rc
+    print("OK: every check that needs no AI passed")
+    return 0
+
+
 def cmd_mutate(a, cfg):
     """Break the changed lines on purpose, one at a time, and list what no test noticed. No AI call."""
     wf = cfg["workflows"].get(a.workflow)
@@ -1782,6 +2002,15 @@ def cmd_ready(a, cfg):
                     person.append("%s was skipped: %s" % (sid, last.get("reason")))
                 elif not last["tools"]:
                     notes.append("%s: NO LINT, the repo has no linter" % sid)
+            elif step["check"] == "verify":
+                if last and last["status"] == "skip":
+                    person.append("%s was skipped: %s" % (sid, last.get("reason")))
+                elif not last or last["status"] != "ok":
+                    blocked.append("%s: no passing run of 'kit.py verify'" % sid)
+                elif last.get("tree") != tree:
+                    blocked.append("%s: files changed after the last run of 'kit.py verify'" % sid)
+                else:
+                    notes.append("%s: %s" % (sid, last["last"] if last.get("cmd") else "NO VERIFY, the repo has no such script"))
             elif not last or last["status"] != "ok":
                 blocked.append("%s: no passing test run recorded by 'kit.py check'" % sid)
             elif last.get("tree") != tree:
@@ -2094,55 +2323,50 @@ def main(argv=None):
     ap.add_argument("--kit", default=str(KIT), help="team-core directory (default: parent of scripts/)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("validate")
-    p = sub.add_parser("plan")
-    p.add_argument("workflow")
-    p.add_argument("--level", required=True)
-    p.add_argument("--lead")
-    p.add_argument("--workdir", help="for stack auto-detection")
-    p.add_argument("--stack", help="stack name(s), or none")
-    p = sub.add_parser("run")
+    known = {}  # command -> values that must come from the command line or from 'kit.py start'
+
+    def command(name, needs, words=(), required=("--task-dir",), optional=("--level", "--workdir", "--base", "--lead", "--stack"), **kw):
+        p = sub.add_parser(name, **kw)
+        known[name] = needs
+        for w in words:
+            p.add_argument(w)
+        for f in required:
+            p.add_argument(f, required=True)
+        for f in optional:
+            p.add_argument(f)
+        return p
+
+    p = command("start", (), ["workflow"], ("--level", "--repo", "--name"), ("--lead", "--path", "--task-dir"), help="worktree, branch and task folder for one task")
+    p.add_argument("--from", dest="from_ref", help="commit or branch to start from (default: the remote's default branch, else HEAD)")
+    command("plan", ("level",), ["workflow"], (), ("--level", "--lead", "--workdir", "--task-dir", "--stack"))
+    p = command("run", ("workdir",), (), ("--task-dir",), ("--level", "--workdir", "--base", "--lead", "--stack", "--role", "--effort", "--context", "--vendor", "--reason"))
     p.add_argument("workflow", nargs="?")
     p.add_argument("step", nargs="?")
-    for f in ("--workdir", "--task-dir"):
-        p.add_argument(f, required=True)
-    for f in ("--level", "--role", "--effort", "--context", "--lead", "--base", "--vendor", "--reason", "--stack"):
-        p.add_argument(f)
     p.add_argument("--approved", action="store_true")
     p.add_argument("--dry-run", action="store_true")
-    p = sub.add_parser("log")
-    for f in ("--task-dir", "--workflow", "--step", "--reason"):
-        p.add_argument(f, required=True)
-    p.add_argument("--level")
-    p.add_argument("--vendor")
-    p.add_argument("--lead")
+    p = command("log", (), (), ("--task-dir", "--workflow", "--step", "--reason"), ("--level", "--vendor", "--lead"))
     p.add_argument("--status", choices=("ok", "skip"), default="ok")
-    p = sub.add_parser("check", help="run the test command of a red/green step and record the result")
-    p.add_argument("workflow")
-    p.add_argument("step")
-    for f in ("--level", "--workdir", "--task-dir"):
-        p.add_argument(f, required=True)
+    p = command("check", ("level", "workdir"), ["workflow", "step"], help="run the test command of a red/green step and record the result")
     p.add_argument("--cmd", dest="cmd_line", required=True, help="test command, run through the shell in --workdir")
-    p.add_argument("--base", help="commit the change started from (default HEAD)")
-    p = sub.add_parser("lint", help="problems on changed lines, and new tests without a reason")
-    p.add_argument("workflow")
-    for f in ("--level", "--workdir", "--task-dir", "--base"):
-        p.add_argument(f, required=True)
+    every = ("level", "workdir", "base")
+    p = command("lint", every, ["workflow"], help="problems on changed lines, and new tests without a reason")
     p.add_argument("--cmd", dest="cmd_line", help="lint command, {files} = the changed files (default: the linter configured in the repo)")
-    p = sub.add_parser("mutate", help="break the changed lines on purpose and list what no test notices")
-    p.add_argument("workflow")
-    for f in ("--level", "--workdir", "--task-dir", "--base"):
-        p.add_argument(f, required=True)
+    p = command("verify", every, ["workflow"], help="run the repo's verify script on the real app")
+    p.add_argument("--cmd", dest="cmd_line", help="default: the first of %s in the repo root" % ", ".join(VERIFY_SCRIPTS))
+    p = command("mutate", every, ["workflow"], help="break the changed lines on purpose and list what no test notices")
     p.add_argument("--cmd", dest="cmd_line", required=True, help="narrow test command: it runs once per change")
     p.add_argument("--max", type=int, default=MAX_MUTANTS)
-    p.add_argument("--stack")
+    p = command("checks", every, ["workflow"], help="lint, green, verify and mutate in one go; the commands are remembered")
+    p.add_argument("--cmd", dest="cmd_line", help="full test command")
+    p.add_argument("--narrow", help="narrow test command for mutate")
+    p.add_argument("--lint-cmd")
+    p.add_argument("--verify-cmd")
     p = sub.add_parser("explain", help="record why a surviving change does not matter")
     for f in ("--task-dir", "--mutant", "--reason"):
         p.add_argument(f, required=True)
-    p = sub.add_parser("ready", help="may this change merge: 0 yes, 11 a person decides, 12 no")
-    p.add_argument("workflow")
-    for f in ("--level", "--workdir", "--task-dir", "--base"):
-        p.add_argument(f, required=True)
-    p.add_argument("--stack")
+    command("ready", every, ["workflow"], help="may this change merge: 0 yes, 11 a person decides, 12 no")
+    command("bring-back", (), optional=(), help="stage the change in the checkout 'start' came from")
+    command("cleanup", (), optional=(), help="remove the worktree and its branch when nothing would be lost")
     p = sub.add_parser("report", help="tokens, time and cost of every run, ready to paste into the final report")
     p.add_argument("--task-dir", required=True)
     p.add_argument("--lang", choices=sorted(REPORT_TEXT), default="en")
@@ -2181,13 +2405,22 @@ def main(argv=None):
     p = sub.add_parser("aggregate")
     p.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
+    if known.get(a.cmd) and a.task_dir or a.cmd == "log":
+        saved = read_start(a.task_dir)
+        for k in ("level", "workdir", "base", "lead"):
+            if getattr(a, k, "") is None:
+                setattr(a, k, saved.get(k))
+    lacking = [k for k in known.get(a.cmd, ()) if not getattr(a, k)]
+    if lacking:
+        ap.error("%s: give --%s (or run 'kit.py start' first, which remembers them)" % (a.cmd, ", --".join(lacking)))
     try:
         cfg = load(a.kit)
         if a.cmd != "validate":
             errs = validate(cfg)
             if errs:
                 raise KitError("config error, run 'kit.py validate': " + errs[0])
-        return {"validate": cmd_validate, "plan": cmd_plan, "run": cmd_run, "log": cmd_log, "check": cmd_check, "lint": cmd_lint, "mutate": cmd_mutate, "explain": cmd_explain, "ready": cmd_ready,
+        return {"validate": cmd_validate, "plan": cmd_plan, "run": cmd_run, "log": cmd_log, "check": cmd_check, "lint": cmd_lint, "verify": cmd_verify, "checks": cmd_checks, "start": cmd_start,
+                "bring-back": cmd_bring_back, "cleanup": cmd_cleanup, "mutate": cmd_mutate, "explain": cmd_explain, "ready": cmd_ready,
                 "report": cmd_report, "score": cmd_score, "blind": cmd_blind, "panel": cmd_panel, "agree": cmd_agree,
                 "aggregate": cmd_aggregate}[a.cmd](a, cfg)
     except (KitError, OSError, ValueError) as e:

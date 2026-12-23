@@ -2,6 +2,19 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); the plugin version in `.claude-plugin/` must match the top entry.
 
+## [0.10.0] - 2026-12-23
+
+### Added
+- `kit.py start`: worktree, branch and task folder in one command. After it the other commands need only `--task-dir`.
+- `kit.py checks`: lint, tests, verify and mutate in one go, cheapest first. The commands are remembered.
+- `kit.py verify` and the step `verify` in `team-code`: runs the repo's own script against the real app. A repo without one goes on, with a note.
+- `kit.py bring-back` stages the change in the main checkout, all of it or nothing. `kit.py cleanup` removes the worktree and refuses while work would be lost.
+- `guide_eval.py`: asks an AI that has read only the guides what it would do in 30 situations, and compares two versions of the guides.
+- `check_skills.py` checks that links in the guides point to files that exist.
+
+### Changed
+- The guides a `team-code` task reads went from about 5100 to about 2250 words. Scoring, extending, incidents, gate details and special cases are in `docs/` files, read only when needed. Descriptions are unchanged, so triggering is too.
+
 ## [0.9.0] - 2026-12-23
 
 ### Added
