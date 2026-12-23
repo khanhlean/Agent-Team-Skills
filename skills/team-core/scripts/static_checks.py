@@ -78,8 +78,8 @@ def is_fixture(decorator):
 
 
 def tests_in(source):
-    """{Class.name: node} of the tests at module or class level. SyntaxError or ValueError when it is not Python."""
-    out = {}
+    """[(Class.name, node)] of the tests at module or class level; if/else or match may hold one name twice. SyntaxError or ValueError when it is not Python."""
+    out = []
 
     def walk(body, prefix):
         for n in body:
@@ -87,7 +87,7 @@ def tests_in(source):
                 walk(n.body, prefix + n.name + ".")
             elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if n.name.startswith("test") and not any(map(is_fixture, n.decorator_list)):
-                    out[prefix + n.name] = n
+                    out.append((prefix + n.name, n))
             else:  # if, try, with, match
                 for part in ("body", "orelse", "finalbody"):
                     walk(getattr(n, part, None) or [], prefix)
@@ -120,10 +120,11 @@ def without_reason(now, before):
     old, bodies, missing, broken = {}, set(), [], []
     for name, source in before.items():
         try:
-            old[name] = tests_in(source)
+            tests = tests_in(source)
         except (SyntaxError, ValueError):
             continue
-        bodies |= {body_of(n) for n in old[name].values()}
+        old[name] = {test for test, _ in tests}
+        bodies |= {body_of(n) for _, n in tests}
     for name, source in sorted(now.items()):
         try:
             tests = tests_in(source)
@@ -132,6 +133,6 @@ def without_reason(now, before):
         except (SyntaxError, ValueError, tokenize.TokenError):
             broken.append(name)
             continue
-        missing += ["%s: %s" % (name, test.rpartition(".")[2]) for test, n in tests.items()
-                    if test not in old.get(name, {}) and body_of(n) not in bodies and not REASON.search(reason_text(n, comments))]
+        missing += ["%s: %s" % (name, test.rpartition(".")[2]) for test, n in tests
+                    if test not in old.get(name, ()) and body_of(n) not in bodies and not REASON.search(reason_text(n, comments))]
     return missing, broken

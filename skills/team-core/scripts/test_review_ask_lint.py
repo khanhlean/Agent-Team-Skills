@@ -61,6 +61,16 @@ class ReviewAskLint(unittest.TestCase):
         source = "import sys\nmatch sys.platform:\n    case 'linux':\n        def test_a():\n            def test_inner():\n                pass\n    case _:\n        def test_b():\n            pass\n"
         self.assertEqual(static_checks.without_reason({"t.py": source.encode()}, {})[0], ["t.py: test_a", "t.py: test_b"])
 
+    def test_same_name_in_two_branches_is_two_tests(self):
+        """Bug: of two tests with one name (per platform, say) only the last was looked at."""
+        one = "    def test_a():\n        %s\n        assert %d\n"
+        for first, second, missing in (("pass", "'AC3'", 1), ("'AC3'", "'AC3'", 0), ("pass", "pass", 2)):
+            source = "if WINDOWS:\n" + one % (first, 1) + "else:\n" + one % (second, 2)
+            with self.subTest(first=first, second=second):
+                self.assertEqual(static_checks.without_reason({"t.py": source.encode()}, {})[0], ["t.py: test_a"] * missing)
+        moved = ("if WINDOWS:\n" + one % ("pass", 1) + "else:\n" + one % ("pass", 2)).encode()
+        self.assertEqual(static_checks.without_reason({"new.py": moved}, {"old.py": moved})[0], [])
+
     def test_missing_decisions_file_says_an_answer_is_needed(self):
         """AC2."""
         self.workflow(dict(self.steps["ask"], levels=["S"], answers=1), "code")
