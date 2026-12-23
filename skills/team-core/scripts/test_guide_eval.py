@@ -50,16 +50,22 @@ class GuideEval(unittest.TestCase):
         with patch.object(kit, "resolve_bin", return_value=None), self.assertRaisesRegex(SystemExit, "not found"):
             g.main(["--skills", "x=."])
 
+    def test_a_broken_pattern_in_a_case_file_costs_nothing(self):
+        """Bug: the patterns were looked at only after the answers were paid for."""
+        with tempfile.TemporaryDirectory() as d, patch.object(kit, "resolve_bin", return_value="claude"), patch.object(g, "ask") as ask:
+            cases = Path(d) / "c.jsonl"
+            cases.write_text(json.dumps({"id": "a", "question": "?", "must": ["x", "("]}), encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "a: "):
+                g.main(["--skills", "x=" + d, "--cases", str(cases)])
+            ask.assert_not_called()
+
     def test_shipped_cases_are_usable(self):
         """Bug: a pattern or id mistyped in the file shows up only after the calls are paid for."""
         cases = [json.loads(ln) for ln in g.CASES.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(len({c["id"] for c in cases}), len(cases))
-        g.grade(cases, {})
-
-    def test_a_broken_second_pattern_stops_before_paid_calls(self):
-        """Bug: a pattern behind one that does not match was never looked at, so a typing mistake came up after paying."""
-        with self.assertRaises(g.re.error):
-            g.grade([{"id": "a", "must": ["x", "("]}], {})
+        for c in cases:
+            for rx in c["must"]:
+                g.re.compile(rx)
 
 
 if __name__ == "__main__":

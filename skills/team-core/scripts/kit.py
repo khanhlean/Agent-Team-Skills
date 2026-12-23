@@ -769,17 +769,29 @@ def endings_changed(old, new):
     return crlf == 0 and both > 0 or crlf == old.count(b"\n") and new.count(b"\n") > both
 
 
-def undo_apply(root, repo, names):
-    """Git writes the index last, so after a failure it still holds the old files: write those again and remove what is new.
-    The names had no uncommitted change. A new file is removed only when it is (the start of) the one being brought."""
-    tracked = set(git(repo, "ls-files", "-z").split("\0"))
-    old = [n for n in names if n in tracked]
-    if old:
-        git_bytes(repo, "checkout-index", "-f", "-z", "--stdin", input="\0".join(old).encode() + b"\0", cwd=str(repo))
-    for n in set(names) - tracked:
+def undo_apply(root, repo, names, folders):
+    """Put back what a failed 'git apply' wrote; returns the names that hold something else, which are left alone.
+    Git writes the index last, so it still holds the old files, and no name had an uncommitted change before.
+    Written by us = the new file or the start of it. Somebody may have saved a file of their own meanwhile."""
+    tracked, left = set(git(repo, "ls-files", "-z").split("\0")), []
+    changed = set(git(repo, "diff", "--name-only", "--no-renames", "-z").split("\0"))
+    for n in names:
         ours, there = root / n, repo / n
-        if same_file(ours, there) or there.is_file() and not there.is_symlink() and ours.is_file() and ours.read_bytes().startswith(there.read_bytes()):
-            there.unlink(missing_ok=True)
+        if n in tracked and n not in changed or n not in tracked and not os.path.lexists(there):
+            continue
+        plain = there.is_file() and not there.is_symlink()
+        now = there.read_bytes() if plain else None
+        mine = same_file(ours, there) or bool(now) and ours.is_file() and ours.read_bytes().startswith(now)
+        if n in tracked and (mine or not os.path.lexists(there) or now == b""):  # Git removes the old file before it writes the new one
+            git_bytes(repo, "checkout-index", "-f", "-z", "--stdin", input=n.encode() + b"\0", cwd=str(repo))
+        elif n not in tracked and mine:
+            there.unlink()
+        else:
+            left.append(n)
+    for d in sorted(folders, reverse=True):  # deepest first; not empty: somebody uses it
+        with contextlib.suppress(OSError):
+            (repo / d).rmdir()
+    return left
 
 
 def cmd_bring_back(a, cfg):
@@ -806,12 +818,13 @@ def cmd_bring_back(a, cfg):
         git_bytes(root, "read-tree", base, env=env)
         git_bytes(root, "update-index", "--add", "--remove", "-z", "--stdin", env=env, cwd=str(root),
                   input="\0".join(sorted(names, key=lambda n: os.path.lexists(root / n))).encode() + b"\0")  # deleted ones first: a file may stand where a folder was
+        moved = git_bytes(root, "diff", "--name-only", "--ignore-submodules=dirty", "-z", env=env)  # the index just written against the files
         patch = git_bytes(root, "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff", "--cached", "--binary", "--full-index", "--no-renames",
                           "--no-ext-diff", "--no-textconv", "--no-color", base, env=env)
     finally:
         index.unlink(missing_ok=True)
     flipped = [n for n in names if (root / n).is_file() and not (root / n).is_symlink() and endings_changed(base_bytes(root, base, n), (root / n).read_bytes())]
-    if tree_id(root, task, base) != approved:
+    if moved or tree_id(root, task, base) != approved:
         print("BLOCKED: files in the worktree changed while this command read them; nothing was changed in %s" % repo)
         return EXIT_BLOCKED
     try:
@@ -819,11 +832,14 @@ def cmd_bring_back(a, cfg):
     except KitError as e:
         print("BLOCKED: the change does not fit %s as it is now, nothing was changed there. %s" % (repo, e))
         return EXIT_BLOCKED
+    folders = {d.as_posix() for n in names for d in Path(n).parents if not (repo / d).exists()}
     try:
         git_bytes(repo, "apply", "--index", "--whitespace=nowarn", input=patch)
     except KitError as e:
-        undo_apply(root, repo, names)
-        print("BLOCKED: bringing the change back failed half way, the files were put back in %s. %s" % (repo, e))
+        left = undo_apply(root, repo, names, folders)
+        print("BLOCKED: bringing the change back failed, and what it had written in %s was undone. %s" % (repo, e))
+        if left:
+            print("Not touched, because they hold something else; look at these yourself: " + ", ".join(left))
         return EXIT_BLOCKED
     if flipped:
         print("WARNING: line endings changed (CRLF/LF), put them back unless it was meant: " + ", ".join(flipped))
@@ -887,7 +903,8 @@ def cmd_cleanup(a, cfg):
                if x.startswith("!! ") and not CACHE_DIRS & set(x[3:].split("/")) and not same_file(root / x[3:], repo / x[3:])]
     if ignored and not a.drop_ignored:
         print("BLOCKED: nothing removed. Git ignores these, so they exist only here. Copy what is needed, then run it again with --drop-ignored:\n%s"
-              % "\n".join("- " + n for n in ignored))
+              % "\n".join("- " + n + (" (%d file%s)" % (k, "" if k == 1 else "s") if n.endswith("/") else "")
+                          for n in ignored for k in [sum(len(f) for _, _, f in os.walk(root / n))]))
         return EXIT_BLOCKED
     git(repo, "worktree", "remove", "--force", str(root))
     git(repo, "branch", "-q", "-D", branch)
@@ -2031,8 +2048,6 @@ def judge_mutation(sid, last, tree, task):
 
 def cmd_ready(a, cfg):
     """May this change merge? Reads the log and the files; calls no AI and never merges."""
-    if any(e.get("step") == "ready" for e in read_log(a.task_dir)):  # an earlier yes ends here, even when this run stops with an error
-        append_log(a.task_dir, step="ready", role=None, vendor=None, level=a.level, status="started")
     wf = cfg["workflows"].get(a.workflow)
     if not wf or a.level not in wf["levels"]:
         raise KitError("no workflow %s with level %s" % (a.workflow, a.level))
@@ -2317,6 +2332,7 @@ REPORT_TEXT = {
                again="Repeated rounds: %s USD (%d%%)", wasted="Failed attempts: %s USD (%d%%)", skipped="Skipped: %s",
                missing="%d run(s) without token data: the total is too low.",
                note="USD: reported by the CLI, else computed from API list prices, to compare steps; subscriptions are not billed this way.",
+               unpriced="%d row(s) without a list price: the USD total is too low.",
                lead="Lead, other work", lead_out="The lead's own tokens are not included.",
                lead_in="The lead's numbers come from its session, by time: other work in the same session at that moment is in them too.",
                steps={}),
@@ -2325,6 +2341,7 @@ REPORT_TEXT = {
                again="Làm lại từ vòng 2: %s USD (%d%%)", wasted="Lượt lỗi: %s USD (%d%%)", skipped="Bước bỏ qua: %s",
                missing="%d lượt không có số token, nên tổng thấp hơn thực tế.",
                note="USD: CLI tự báo, hoặc tính theo giá API niêm yết để so các bước với nhau; gói thuê bao không trừ tiền theo cách này.",
+               unpriced="%d dòng không có giá niêm yết, nên tổng USD thấp hơn thực tế.",
                lead="AI lead, việc khác", lead_out="Chưa gồm token của AI lead.",
                lead_in="Số của AI lead lấy từ phiên làm việc theo thời gian, nên gồm cả việc khác làm trong cùng phiên lúc đó.",
                steps={"tests": "Test", "security": "Bảo mật", "diagnose": "Tìm nguyên nhân", "break": "Phá thử", "spec_critique": "Phản biện spec",
@@ -2348,9 +2365,8 @@ def cmd_report(a, cfg):
 
     runs, done = [], {}
     prices = {m: p for v in cfg["vendors"].values() for m, p in (v.get("session_prices") or {}).items()}
-    spans = session_usage.by_entry(entries, prices, time.time()) if entries else [[]]
-    rest = spans.pop()
-    for e, span in zip(entries, spans):
+    rest = []
+    for e, span in zip(entries, session_usage.by_entry(entries, prices)):
         own = e.get("mode") == "inline" and e.get("status") == "ok" and not e.get("tokens")
         if own:
             tokens, usd = session_usage.add_up(span)
@@ -2364,12 +2380,13 @@ def cmd_report(a, cfg):
         if not fail:
             done[step] = n
         name = "%s %d" % (t["steps"].get(step) or step.replace("_", " ").capitalize(), n)
-        runs.append(dict(name=name + (" (%s)" % t["failed"] if fail else ""), n=n, fail=fail, vendor=e["vendor"],
+        runs.append(dict(own=own, name=name + (" (%s)" % t["failed"] if fail else ""), n=n, fail=fail, vendor=e["vendor"],
                          tokens=e.get("tokens") or {}, secs=e.get("seconds") or 0,
                          usd=e["usd"] if e.get("usd") is not None else e.get("cost_usd")))
+    lead = any(r["own"] and r["tokens"] for r in runs) or rest
     count, (tokens, usd) = len(runs), session_usage.add_up(rest)
     if tokens:
-        runs.append(dict(name=t["lead"], n=1, fail=False, vendor="claude", tokens=tokens, secs=0, usd=usd))
+        runs.append(dict(own=True, name=t["lead"], n=1, fail=False, vendor="claude", tokens=tokens, secs=0, usd=usd))
     print("| " + " | ".join(t["head"]) + " |\n|" + "---|" * len(t["head"]))
     for r in runs:
         k = r["tokens"]
@@ -2400,7 +2417,10 @@ def cmd_report(a, cfg):
     missing = sum(1 for r in runs if not r["tokens"])
     if missing:
         print("- " + t["missing"] % missing)
-    print("- %s %s" % (t["note"], t["lead_in"] if tokens else t["lead_out"]))
+    unpriced = sum(1 for r in runs if r["tokens"] and r["usd"] is None)
+    if unpriced:
+        print("- " + t["unpriced"] % unpriced)
+    print("- %s %s" % (t["note"], t["lead_in"] if lead else t["lead_out"]))
     if a.details:
         print("\n| Step | Role | Vendor | Attempt | Reason | Effort | Seconds | Status | Diversity |\n|" + "---|" * 9)
         for e in entries:
@@ -2500,6 +2520,8 @@ def main(argv=None):
     p = sub.add_parser("aggregate")
     p.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
+    if a.cmd == "ready" and any(e.get("step") == "ready" for e in read_log(a.task_dir)):  # an earlier yes ends here, even when this run stops with an error
+        append_log(a.task_dir, step="ready", role=None, vendor=None, level=a.level, status="started")
     if known.get(a.cmd) and a.task_dir or a.cmd == "log":
         saved = read_start(a.task_dir)
         for k in ("level", "workdir", "base", "lead"):

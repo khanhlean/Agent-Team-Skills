@@ -509,7 +509,7 @@ class TaskCommands(unittest.TestCase):
         (self.repo / "same.env").write_text("only copy")
         out = self.task_cli("cleanup", rc=12)
         self.assertIn("local.env", out)
-        self.assertIn("build/", out)
+        self.assertIn("build/ (1 file)", out)
         self.assertNotIn("same.env", out)
         self.assertNotIn("__pycache__", out)
         self.assertTrue((self.tree / "local.env").exists())
@@ -532,6 +532,33 @@ class TaskCommands(unittest.TestCase):
         with patch.object(kit, "git_bytes", side_effect=fails):
             self.assertIn("disk full", self.task_cli("bring-back", rc=12))
         self.assertEqual(snapshot(self.repo), before)
+
+    def test_a_failed_bring_back_keeps_what_the_user_saved_meanwhile(self):
+        """Bug: putting the files back also overwrote a file the user saved after the check, and left new folders behind."""
+        self.checks("green")
+        self.begin()
+        for name in ("app.py", "deep/er/new.txt", "new.txt"):
+            (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.tree / name).write_bytes(b"approved\n")
+        self.task_cli("check", "wf", "green", "--cmd", OK)
+        self.task_cli("ready", "wf")
+        real = kit.git_bytes
+
+        def fails(root, *args, **kw):
+            if args[0] == "apply" and "--check" not in args:
+                (self.repo / "app.py").write_bytes(b"typed by the user\n")
+                (self.repo / "new.txt").write_bytes(b"")
+                (self.repo / "deep/er").mkdir(parents=True)
+                (self.repo / "deep/er/new.txt").write_bytes(b"appro")
+                raise kit.KitError("app.py: does not match index")
+            return real(root, *args, **kw)
+
+        with patch.object(kit, "git_bytes", side_effect=fails):
+            out = self.task_cli("bring-back", rc=12)
+        self.assertEqual((self.repo / "app.py").read_bytes(), b"typed by the user\n")
+        self.assertTrue((self.repo / "new.txt").exists())
+        self.assertFalse((self.repo / "deep").exists())
+        self.assertRegex(out, r"look at these yourself: app\.py, new\.txt")
 
     def test_bring_back_refuses_a_change_made_while_it_reads(self):
         """Bug: an edit between the check of the files and the patch was staged without approval."""
@@ -578,6 +605,10 @@ class TaskCommands(unittest.TestCase):
         """Bug: 'ready' with a mistyped level stopped with an error and left the earlier approval standing."""
         self.approved_tree()
         self.task_cli("ready", "wf", "--level", "typo", rc=2)
+        self.task_cli("bring-back", rc=12)
+        self.task_cli("ready", "wf")
+        with patch.object(kit, "load", side_effect=kit.KitError("broken config")):
+            self.task_cli("ready", "wf", rc=2)
         self.task_cli("bring-back", rc=12)
         self.task_cli("ready", "wf")
         self.task_cli("bring-back")
@@ -652,6 +683,7 @@ class TaskCommands(unittest.TestCase):
         self.task_cli("bring-back", rc=0)
         self.assertTrue((self.repo / "tests").is_file())
         self.assertEqual((self.repo / "tests").read_bytes(), b"now a file\n")
+        self.assertEqual(git(self.repo, "diff", "--cached", "--name-only").splitlines(), ["tests", "tests/test_old.py"])
 
 
 if __name__ == "__main__":

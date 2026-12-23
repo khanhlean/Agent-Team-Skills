@@ -54,10 +54,10 @@ class SessionUsage(unittest.TestCase):
 
     def test_report_gives_inline_steps_and_the_rest_to_the_lead(self):
         """Bug: every step the lead did itself was 'n/a', so the total left out the largest part."""
-        self.write(answer("before", -50, 9000), answer("spec", 50, 2000), answer("code", 150, 3000), answer("end", 400, 5000))
+        self.write(answer("before", -50, 9000), answer("spec", 50, 2000), answer("code", 150, 3000), answer("end", 250, 5000), answer("later", 400, 9000))
         self.write(answer("sub", 160, 4000), name=SID + "/subagents/agent-1.jsonl")
         out = self.report(entry(0, "start"), entry(100, "tests", vendor="codex", tokens={"new": 1, "cached": 1, "out": 1}, usd=0.5),
-                          entry(200, "code", vendor="claude", mode="inline"))
+                          entry(200, "code", vendor="claude", mode="inline"), entry(300, "ready"))
         self.assertIn("| Tests 1 | codex | 1 | 1 | 1 | 0.0 | 0.50 |", out)
         self.assertIn("| Code 1 | claude | 0 | 0 | 7.0K | 0.0 | 0.14 |", out)
         self.assertIn("| Lead, other work | claude | 0 | 0 | 7.0K | 0.0 | 0.14 |", out)
@@ -72,6 +72,21 @@ class SessionUsage(unittest.TestCase):
         self.assertIn("| Code 1 | codex | n/a | n/a | n/a | 0.0 | n/a |", out)
         self.assertNotIn("Lead, other work", out)
         self.assertIn("not included", out)
+
+    def test_only_the_session_and_task_of_the_entries_count(self):
+        """Bug: looking at an old task from a new session, or using its folder again, charged unrelated work to it."""
+        self.write(answer("old", 50, 9000), answer("gap", 150, 9000), answer("now", 900, 9000))
+        old = [entry(0, "start", session=None), entry(100, "code", vendor="claude", mode="inline", session=None)]
+        self.assertIn("| Code 1 | claude | n/a | n/a | n/a | 0.0 | n/a |", self.report(*old, entry(200, "start", session=None)))
+        self.assertNotIn("18.0K", self.report(entry(0, "start"), entry(100, "ready"), entry(200, "start"), entry(300, "ready")))
+
+    def test_a_missing_price_is_said_and_inline_work_counts_as_included(self):
+        """Bug: an unknown price was added up as zero, and the note said the lead was left out."""
+        self.write(answer("a", 50), answer("b", 150, model="claude-new"))
+        out = self.report(entry(0, "start"), entry(100, "code", vendor="claude", mode="inline"), entry(200, "code", vendor="claude", mode="inline"))
+        self.assertIn("| Code 2 | claude | 0 | 0 | 1.0K | 0.0 | n/a |", out)
+        self.assertIn("1 row(s) without a list price: the USD total is too low", out)
+        self.assertIn("come from its session", out)
 
     def test_an_answer_written_in_parts_counts_once(self):
         """Bug: a transcript repeats the usage on every line of one answer; broken and other lines are no reason to stop."""

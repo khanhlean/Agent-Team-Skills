@@ -31,7 +31,7 @@ Answer every question in one or two short lines, with the exact command when a c
 
 def grade(cases, answers):
     """ids whose answer lacks one of the patterns the case needs."""
-    return [c["id"] for c in cases if not all([re.search(rx, str(answers.get(c["id"], "")), re.I) for rx in c["must"]])]  # a list: every pattern is compiled
+    return [c["id"] for c in cases if not all(re.search(rx, str(answers.get(c["id"], "")), re.I) for rx in c["must"])]
 
 
 def read_answers(text, cases):
@@ -75,6 +75,12 @@ def main(argv=None):
     if not binpath:
         raise SystemExit("claude CLI not found")
     cases = [json.loads(ln) for ln in Path(a.cases).read_text(encoding="utf-8").splitlines() if ln.strip()]
+    for c in cases:  # before anything is paid for
+        for rx in c["must"]:
+            try:
+                re.compile(rx)
+            except re.error as e:
+                raise SystemExit("%s: %r is no valid pattern: %s" % (c["id"], rx, e)) from None
     jobs = [(name, Path(folder)) for name, _, folder in (s.partition("=") for s in a.skills) for _ in range(a.repeat)]
     with ThreadPoolExecutor(6) as ex:
         got = list(ex.map(lambda j: ask(binpath, j[1], cases, a.model), jobs))

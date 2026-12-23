@@ -1,6 +1,7 @@
 """session_usage.py - tokens and list price of the lead's own work, read from the transcripts Claude Code keeps on this machine. Used by kit.py.
 
 Only the usage numbers, the model name and the time of each message are read. A lead on another CLI leaves no such numbers: nothing is returned."""
+import bisect
 import datetime
 import glob
 import json
@@ -48,13 +49,13 @@ def messages(session, prices):
                     if e["type"] != "assistant" or not isinstance(m["usage"], dict):
                         continue
                     when = datetime.datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00")).timestamp()
-                    key = m["id"]
+                    key, m = m["id"], (m.get("model"), m["usage"])  # the text of the answer is not kept
                 except (ValueError, KeyError, TypeError, AttributeError):  # a line half written, or of another kind
                     continue
                 seen[key] = (min(when, seen[key][0]) if key in seen else when, m)  # one line per part of an answer: the last has the full numbers
     out = []
-    for when, m in seen.values():
-        u, price = m["usage"], price_of(m.get("model"), prices)
+    for when, (model, u) in seen.values():
+        price = price_of(model, prices)
         tokens = {"new": (u.get("input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0),
                   "cached": u.get("cache_read_input_tokens") or 0, "out": u.get("output_tokens") or 0}
         if any(tokens.values()):
@@ -70,15 +71,19 @@ def add_up(found):
     return {k: sum(x[1][k] for x in found) for k in ("new", "cached", "out")}, None if None in usd else round(sum(usd), 4)
 
 
-def by_entry(entries, prices, now):
-    """[[messages], ...]: what the lead used between each log entry and the one before it, and after the last one (last item).
-    Nothing is known before the first entry. The log keeps whole seconds, so an entry reaches to the end of its second."""
+def by_entry(entries, prices):
+    """[[messages], ...]: what the lead used between each log entry and the one before it, in the session that wrote the entry.
+    Nothing counts before the first entry, between two tasks in one folder, after the last entry, or for an entry without a session.
+    The log keeps whole seconds, so an entry reaches to the end of its second."""
     known, out, before = {}, [], None
-    for e in entries + [{"session": current(), "end": now}]:
-        session = e.get("session") or current()
+    for e in entries:
+        session = e.get("session")
         if session not in known:
-            known[session] = messages(session, prices)
-        end = e["end"] if "end" in e else datetime.datetime.fromisoformat(e["ts"]).timestamp() + 1
-        out.append([m for m in known[session] if before is not None and before <= m[0] < end])
+            found = messages(session, prices)
+            known[session] = found, [m[0] for m in found]
+        found, times = known[session]
+        end = datetime.datetime.fromisoformat(e["ts"]).timestamp() + 1
+        first = before is None or e.get("step") == "start"
+        out.append([] if first else found[bisect.bisect_left(times, before):bisect.bisect_left(times, end)])
         before = end
     return out
