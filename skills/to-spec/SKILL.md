@@ -27,6 +27,7 @@ One sentence: the outcome.
 ## Acceptance criteria
 1. Given <context>, when <action>, then <observable result>. (main path, edges, errors, permissions)
 ## Constraints
+Performance, compatibility, security, migration, deadline: only what applies.
 ## Decisions
 | Decision | Choice | Why |
 ## Open questions

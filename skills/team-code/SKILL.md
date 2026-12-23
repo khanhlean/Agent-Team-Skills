@@ -11,7 +11,7 @@ Started without being asked: say so in one line (size and why). If it turns out 
 
 ## Size
 
-`kit.py plan` prints what each size covers. Unsure between two: the smaller one. **High-risk is always L or above**: it changes how money is calculated or recorded, who can access what (letting one company see another's data included), or existing records. Judge the effect, not the topic: only reading or displaying such data is sized by scope, unless users would see sensitive data the owner has not approved. A risk or question that shows up later: move up and run only the steps the new size adds.
+`kit.py plan` prints what each size covers. Unsure between two: the smaller one. **High-risk is always L or above**: it changes how money is calculated or recorded, who can access what (letting one company see another's data included), or existing records. Judge the effect, not the topic: only reading or displaying such data is sized by scope, unless users would see sensitive data the owner has not approved (then L). A missing company filter in one place is sized by scope, with a test for the other company. A risk or question that shows up later: move up and run only the steps the new size adds.
 
 ## Ask first
 
@@ -30,13 +30,13 @@ Started without being asked: say so in one line (size and why). If it turns out 
 
 ## Rework
 
-A round costs as much as the first one. Wait for tests, review and security, then fix everything at once: blocker and major findings only, minor ones go in the report. The coder adds a regression test per finding. The second review gets the findings and the new diff, not the whole change. Same kind of finding a second time: propose a lint rule; the user decides. **Limit reached (exit 11):** [docs/cases.md](docs/cases.md).
+A round costs as much as the first one. Wait for tests, review and security, then fix everything at once (XS to M: one round, L and XL: two): blocker and major findings only, minor ones go in the report. The coder adds a regression test per finding. The second review and `test_breaker` get the findings and the new diff, not the whole change. Same kind of finding a second time: propose a lint rule; the user decides. **Limit reached (exit 11):** [docs/cases.md](docs/cases.md).
 
 ## Finish
 
 1. `kit.py ready code --task-dir <T>`.
 2. `kit.py bring-back --task-dir <T>` stages the change in the main checkout; run the tests there. Or push the branch when the user wants a PR. Commit only when the user says so, never with `--no-verify`.
-3. `kit.py cleanup --task-dir <T>` removes the worktree; it refuses while work is not brought back.
+3. Only when those tests pass: `kit.py cleanup --task-dir <T>` removes the worktree. It refuses while work exists only there; `--drop-ignored` only after you looked at the files it names.
 4. Report: size, the answer of `ready` with its reasons, test result, verdicts and findings, what is staged, what is left, and the `kit.py report` table.
 
-Tests already written by QA, UI-heavy work, a worktree some service cannot read: [docs/cases.md](docs/cases.md).
+Before `start` in a repo you do not know, tests already written by QA, UI-heavy work, a worktree some service cannot read: [docs/cases.md](docs/cases.md).

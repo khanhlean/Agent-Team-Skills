@@ -12,12 +12,12 @@ Engine: `python scripts/kit.py` in this skill's folder (`python3` on Linux). It 
 ## Running a workflow
 
 1. `kit.py start <workflow> --level <L> --repo <R> --name <branch> --lead <you>` creates the worktree and the task folder and remembers them. After it, every command needs only `--task-dir <T>`. No code to change: skip `start`, use an absolute `--task-dir` under `~/.team-core/tasks/<workflow>/`, and pass `--level`, `--workdir`, `--lead` each time.
-2. `kit.py plan <workflow> --task-dir <T>`: follow its `Lead notes`; show the user the level, a one-line reason and the steps; wait for "ok". Unsure between two levels: the higher one, unless the workflow's skill says otherwise.
+2. `kit.py plan <workflow> --task-dir <T>`: follow its `Lead notes` (stack guessed wrong: `--stack <x>`, and repeat it on every `run`); show the user the level, a one-line reason and the steps; wait for "ok". Unsure between two levels: the higher one, unless the workflow's skill says otherwise.
 3. Take the steps in order. You never add or drop one on your own.
    - `lead` step: do it yourself. `gate: user`: stop until the user approves.
-   - `role` step: write a context file, then `kit.py run <workflow> <step> --task-dir <T> --context <file>`. In the background when it is long.
+   - `role` step: write a context file, then `kit.py run <workflow> <step> --task-dir <T> --context <file>`. In the background when it is long; wait for the exit.
    - Did a role step yourself (only roles with `inline: true`): `kit.py log --workflow <wf> --step <s> --task-dir <T> --vendor <you> --reason "..."`. Skipping one: the same with `--status skip`.
-4. End: paste `kit.py report --task-dir <T> --lang <vi|en>` unchanged into the final report, also after an early stop. When repeated rounds or failed attempts took more than a third of the cost, add one line on the cause.
+4. End: paste `kit.py report --task-dir <T> --lang <vi|en>` unchanged into the final report (`vi` when the user writes Vietnamese), also after an early stop. When repeated rounds or failed attempts took more than a third of the cost, add one line on the cause and how to avoid it.
 
 | Exit | Meaning | Do |
 |---|---|---|
@@ -43,7 +43,7 @@ Never an opinion: no suspected cause, no proposed fix. The critic and architect 
 ## Always
 
 - Run the tests yourself, through the engine; a worker's "pass" is not a result.
-- Workers have weak or no sandbox: never give one a production config, database or credentials, and check the diff.
+- Workers have weak or no sandbox: never give one a production config, database or credentials, tell them no SSH, no production and no commits, and check the diff.
 - `diversity: same-vendor` in the report: say that the check was not independent of the model's blind spots.
 - Do not edit the worktree while a role or `mutate` runs.
 

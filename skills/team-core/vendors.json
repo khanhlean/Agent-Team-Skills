@@ -11,7 +11,14 @@
     "access_note": "Restricted by --allowedTools (hard limit). read-only still allows Write so the worker can write its result file.",
     "effort": {"low": {"effort": "low"}, "medium": {"effort": "low"}, "high": {"effort": "high"}},
     "cost_json_field": "total_cost_usd",
-    "usage_fields": {"new": ["usage.input_tokens", "usage.cache_creation_input_tokens"], "cached": ["usage.cache_read_input_tokens"], "out": ["usage.output_tokens"]}
+    "usage_fields": {"new": ["usage.input_tokens", "usage.cache_creation_input_tokens"], "cached": ["usage.cache_read_input_tokens"], "out": ["usage.output_tokens"]},
+    "session_prices_note": "List price per million tokens for the lead's own session (kit.py report). Cache writes: 1.25 x in for 5 minutes, 2 x in for an hour. Source: https://platform.claude.com/docs/en/about-claude/pricing, checked 2026-12-23.",
+    "session_prices": {
+      "claude-fable-5-2": {"in": 8.0, "cached": 0.2, "out": 40.0},
+      "claude-opus-5-6": {"in": 4.0, "cached": 0.2, "out": 20.0},
+      "claude-sonnet-5-6": {"in": 2.0, "cached": 0.1, "out": 10.0},
+      "claude-haiku-5-5": {"in": 0.1, "cached": 0.01, "out": 0.5, "long_above": 100000, "long_factor": 5}
+    }
   },
   "codex": {
     "bin": [

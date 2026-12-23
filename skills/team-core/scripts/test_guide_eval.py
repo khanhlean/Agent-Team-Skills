@@ -56,6 +56,11 @@ class GuideEval(unittest.TestCase):
         self.assertEqual(len({c["id"] for c in cases}), len(cases))
         g.grade(cases, {})
 
+    def test_a_broken_second_pattern_stops_before_paid_calls(self):
+        """Bug: a pattern behind one that does not match was never looked at, so a typing mistake came up after paying."""
+        with self.assertRaises(g.re.error):
+            g.grade([{"id": "a", "must": ["x", "("]}], {})
+
 
 if __name__ == "__main__":
     unittest.main()

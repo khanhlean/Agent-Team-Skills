@@ -13,6 +13,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kit  # noqa: E402
 
+os.environ.pop("CLAUDE_CODE_SESSION_ID", None)  # never read the transcript of the session that runs the tests
+
 # Shapes copied from real CLI output (2026-12-22): claude -p json, codex exec --json, agy json
 CLAUDE = json.dumps({"total_cost_usd": 0.35, "usage": {"input_tokens": 12, "cache_creation_input_tokens": 32336,
                      "cache_read_input_tokens": 247736, "output_tokens": 1867}})

@@ -31,7 +31,7 @@ Answer every question in one or two short lines, with the exact command when a c
 
 def grade(cases, answers):
     """ids whose answer lacks one of the patterns the case needs."""
-    return [c["id"] for c in cases if not all(re.search(rx, str(answers.get(c["id"], "")), re.I) for rx in c["must"])]
+    return [c["id"] for c in cases if not all([re.search(rx, str(answers.get(c["id"], "")), re.I) for rx in c["must"]])]  # a list: every pattern is compiled
 
 
 def read_answers(text, cases):

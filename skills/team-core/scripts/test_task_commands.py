@@ -3,7 +3,6 @@ import os
 import subprocess
 import sys
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 import test_gates as gates
@@ -477,6 +476,182 @@ class TaskCommands(unittest.TestCase):
         git(self.tree, "switch", "-qc", "other")
         self.assertIn("other", self.task_cli("cleanup", rc=12))
         self.assertTrue(self.tree.exists())
+
+    def refuses_cleanup(self, name):
+        before = snapshot(self.repo), snapshot(self.tree)
+        self.assertIn(name, self.task_cli("cleanup", rc=12))
+        self.assertEqual((snapshot(self.repo), snapshot(self.tree)), before)
+
+    def test_cleanup_sees_work_that_is_only_staged_or_only_committed(self):
+        """Bug: with the file on disk back at the base, cleanup saw no change and deleted the only copy."""
+        self.begin()
+        app = self.tree / "app.py"
+        old = app.read_bytes()
+        app.write_bytes(b"staged\n")
+        git(self.tree, "add", "app.py")
+        app.write_bytes(old)
+        self.refuses_cleanup("app.py")
+        git(self.tree, "commit", "-qm", "only here")
+        self.refuses_cleanup("app.py")
+        git(self.repo, "branch", "saved", "topic/one")
+        git(self.tree, "checkout", "-q", "--", "app.py")
+        self.task_cli("cleanup")
+
+    def test_cleanup_names_ignored_files_before_they_are_gone(self):
+        """Bug: a local settings file or database that Git ignores was deleted first and mentioned afterwards."""
+        (self.repo / ".gitignore").write_text("*.env\n__pycache__/\nbuild/\n")
+        git(self.repo, "add", ".gitignore")
+        git(self.repo, "commit", "-qm", "ignore")
+        self.begin()
+        for name in ("__pycache__/a.pyc", "same.env", "local.env", "build/x"):
+            (self.tree / name).parent.mkdir(exist_ok=True)
+            (self.tree / name).write_text("only copy")
+        (self.repo / "same.env").write_text("only copy")
+        out = self.task_cli("cleanup", rc=12)
+        self.assertIn("local.env", out)
+        self.assertIn("build/", out)
+        self.assertNotIn("same.env", out)
+        self.assertNotIn("__pycache__", out)
+        self.assertTrue((self.tree / "local.env").exists())
+        self.task_cli("cleanup", "--drop-ignored")
+        self.assertFalse(self.tree.exists())
+
+    def test_bring_back_puts_everything_back_when_it_fails_half_way(self):
+        """Bug: an error after the first written file left the checkout half changed."""
+        self.approved_tree()
+        self.g.put("unrelated", "keep")
+        before, real = snapshot(self.repo), kit.git_bytes
+
+        def fails(root, *args, **kw):
+            if args[0] == "apply" and "--check" not in args:
+                (self.repo / "app.py").write_bytes(b"x = 2\n")
+                (self.repo / "a new.bin").write_bytes(b"\x00")
+                raise kit.KitError("disk full")
+            return real(root, *args, **kw)
+
+        with patch.object(kit, "git_bytes", side_effect=fails):
+            self.assertIn("disk full", self.task_cli("bring-back", rc=12))
+        self.assertEqual(snapshot(self.repo), before)
+
+    def test_bring_back_refuses_a_change_made_while_it_reads(self):
+        """Bug: an edit between the check of the files and the patch was staged without approval."""
+        self.approved_tree()
+        before, real = snapshot(self.repo), kit.git_bytes
+
+        def edits(root, *args, **kw):
+            if args[0] == "read-tree":
+                (self.tree / "app.py").write_bytes(b"x = 3\n")
+            return real(root, *args, **kw)
+
+        with patch.object(kit, "git_bytes", side_effect=edits):
+            self.task_cli("bring-back", rc=12)
+        self.assertEqual(snapshot(self.repo), before)
+
+    @unittest.skipIf(os.name == "nt", "needs an executable bit and symbolic links")
+    def test_mode_and_type_are_part_of_what_was_approved(self):
+        """Bug: after 'ready', chmod +x or a link with the same text as the file still counted as approved."""
+        self.approved_tree()
+        app = self.tree / "app.py"
+        app.chmod(0o755)
+        self.task_cli("bring-back", rc=12)
+        app.unlink()
+        app.symlink_to("x = 2\n")
+        self.task_cli("bring-back", rc=12)
+
+    def test_a_new_start_inherits_no_approval_and_no_command(self):
+        """Bug: with a reused task folder the old 'ready' and the old test command counted for the new branch."""
+        self.approved_tree()
+        self.task_cli("checks", "wf", "--cmd", OK)
+        self.task_cli("ready", "wf")
+        self.task_cli("bring-back")
+        self.task_cli("cleanup")
+        git(self.repo, "reset", "-q", "--hard")
+        self.begin()
+        (self.tree / "app.py").write_bytes(b"x = 2\n")
+        (self.tree / "a new.bin").write_bytes(b"\x00\xff")
+        self.task_cli("bring-back", rc=12)
+        self.assertIn("--cmd", self.task_cli("checks", "wf", rc=2))
+        self.task_cli("ready", "wf", rc=12)
+        self.assertIn("|", self.task_cli("report"))
+
+    def test_a_ready_that_ends_in_an_error_takes_the_approval_back(self):
+        """Bug: 'ready' with a mistyped level stopped with an error and left the earlier approval standing."""
+        self.approved_tree()
+        self.task_cli("ready", "wf", "--level", "typo", rc=2)
+        self.task_cli("bring-back", rc=12)
+        self.task_cli("ready", "wf")
+        self.task_cli("bring-back")
+
+    def test_bring_back_does_not_half_apply_on_untracked_path_collision(self):
+        """AC5: bring-back must exit 12 and leave R unchanged when the change does not apply."""
+        self.checks("green")
+        self.begin()
+        (self.tree / "app.py").write_bytes(b"x = 2\n")
+        (self.tree / "sub").mkdir()
+        (self.tree / "sub/new.txt").write_bytes(b"hello\n")
+        self.task_cli("check", "wf", "green", "--cmd", OK)
+        self.task_cli("ready", "wf")
+        (self.repo / "sub").write_bytes(b"user file\n")
+        before = snapshot(self.repo)
+        self.task_cli("bring-back", rc=12)
+        self.assertEqual(snapshot(self.repo), before)
+
+    def test_cleanup_refuses_staged_uncommitted_change(self):
+        """AC6: cleanup must exit 12 and remove nothing when the worktree has staged uncommitted work."""
+        self.begin()
+        staged = self.tree / "staged_only.py"
+        staged.write_bytes(b"precious = 1\n")
+        git(self.tree, "add", "staged_only.py")
+        staged.unlink()
+        before = snapshot(self.repo), snapshot(self.tree)
+        out = self.task_cli("cleanup", rc=12)
+        self.assertIn("staged_only.py", out)
+        self.assertTrue(self.tree.exists())
+        self.assertEqual((snapshot(self.repo), snapshot(self.tree)), before)
+
+    def test_cleanup_refuses_untracked_file_inside_submodule(self):
+        """AC6: cleanup must exit 12 and remove nothing when a submodule in the worktree has uncommitted files."""
+        sub_src = self.repo.parent / "sub_src"
+        sub_src.mkdir()
+        git(sub_src, "init", "-q")
+        (sub_src / "s.txt").write_text("sub1\n")
+        git(sub_src, "add", "s.txt")
+        git(sub_src, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "sub init")
+        git(self.repo, "-c", "protocol.file.allow=always", "submodule", "-q", "add", str(sub_src), "sub")
+        git(self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "add sub")
+        self.begin()
+        git(self.tree, "-c", "protocol.file.allow=always", "submodule", "-q", "update", "--init")
+        (self.tree / "sub/untracked.txt").write_text("precious\n")
+        self.task_cli("cleanup", rc=12)
+        self.assertTrue((self.tree / "sub/untracked.txt").is_file())
+
+    @unittest.skipIf(os.name == "nt", "no executable bit on Windows")
+    def test_verify_and_bring_back_reject_mode_change_after_check(self):
+        """AC3, AC5: ready and bring-back must exit 12 when a file's executable bit changes after verify/ready."""
+        self.checks("verify")
+        self.begin()
+        app = self.tree / "app.py"
+        app.write_bytes(b"x = 2\n")
+        self.task_cli("verify", "wf", "--cmd", OK)
+        self.task_cli("ready", "wf")
+        app.chmod(0o755)
+        self.task_cli("ready", "wf", rc=12)
+        before = snapshot(self.repo)
+        self.task_cli("bring-back", rc=12)
+        self.assertEqual(snapshot(self.repo), before)
+
+    def test_bring_back_handles_directory_replaced_by_file(self):
+        """AC5: bring-back must copy and stage a change that deletes a directory's file and replaces the directory with a file."""
+        self.checks("green")
+        self.begin()
+        (self.tree / "tests/test_old.py").unlink()
+        (self.tree / "tests").rmdir()
+        (self.tree / "tests").write_bytes(b"now a file\n")
+        self.task_cli("check", "wf", "green", "--cmd", OK)
+        self.task_cli("ready", "wf")
+        self.task_cli("bring-back", rc=0)
+        self.assertTrue((self.repo / "tests").is_file())
+        self.assertEqual((self.repo / "tests").read_bytes(), b"now a file\n")
 
 
 if __name__ == "__main__":

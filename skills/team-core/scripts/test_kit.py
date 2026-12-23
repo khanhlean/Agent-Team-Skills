@@ -14,6 +14,7 @@ import kit  # noqa: E402
 
 _STATE = tempfile.TemporaryDirectory()  # engine log/stdout must not go to ~ during tests
 os.environ["TEAM_CORE_STATE"] = _STATE.name
+os.environ.pop("CLAUDE_CODE_SESSION_ID", None)  # never read the transcript of the session that runs the tests
 os.environ.pop("TEAM_CORE_DATA", None)  # never write test rows into the real leaderboard worktree
 
 # Fake vendor: reads the prompt file from "from <path> and follow", takes the "Output file:" line, writes the result.

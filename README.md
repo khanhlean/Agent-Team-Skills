@@ -86,7 +86,7 @@ The agent team (`team-*`) needs at least one AI CLI on `PATH`, and works best wi
 > run this through the agent team: add rate limiting to the /login endpoint
 ```
 
-The last one loads `team-code`. The lead runs `kit.py start` (own worktree and task folder), shows you the plan and waits for your "ok", then drives each step. `kit.py checks` runs everything that needs no AI, `bring-back` stages the result in your checkout and `cleanup` removes the worktree. The final report ends with tokens, time and cost per run (`kit.py report`), so you can see which step or repeated round the money went to.
+The last one loads `team-code`. The lead runs `kit.py start` (own worktree and task folder), shows you the plan and waits for your "ok", then drives each step. `kit.py checks` runs everything that needs no AI, `bring-back` stages the result in your checkout and `cleanup` removes the worktree. The final report ends with tokens, time and cost per run, the lead's own share included when the lead is Claude Code (`kit.py report`), so you can see which step or repeated round the money went to.
 
 `kit.py ready` then says whether every gate passed on the current files (recorded red and green runs, unchanged tests, deliberate faults caught by the tests, review verdicts, answered questions). It never merges.
 
