@@ -733,6 +733,81 @@ class TaskCommands(unittest.TestCase):
         self.task_cli("cleanup", rc=0)
         self.assertFalse(self.tree.exists())
 
+    def test_bring_back_handles_file_replaced_by_directory(self):
+        """AC5: bring-back must copy and stage a change that replaces a tracked file with a directory."""
+        self.checks("green")
+        self.begin()
+        (self.tree / "app.py").unlink()
+        (self.tree / "app.py").mkdir()
+        (self.tree / "app.py/mod.py").write_bytes(b"x = 2\n")
+        self.task_cli("check", "wf", "green", "--cmd", OK)
+        self.task_cli("ready", "wf")
+        self.task_cli("bring-back", rc=0)
+        self.assertTrue((self.repo / "app.py/mod.py").is_file())
+        self.assertEqual((self.repo / "app.py/mod.py").read_bytes(), b"x = 2\n")
+
+    def test_cleanup_refuses_submodule_with_unpushed_local_branch(self):
+        """AC6: cleanup must exit 12 and remove nothing when a submodule has an unpushed local branch that exists only in the worktree."""
+        sub_src = self.repo.parent / "sub_src"
+        sub_src.mkdir()
+        git(sub_src, "init", "-q")
+        (sub_src / "s.py").write_text("x = 1\n")
+        git(sub_src, "add", "s.py")
+        git(sub_src, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "sub init")
+        git(self.repo, "-c", "protocol.file.allow=always", "submodule", "-q", "add", str(sub_src), "sub")
+        git(self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "add sub")
+        self.begin()
+        git(self.tree, "-c", "protocol.file.allow=always", "submodule", "-q", "update", "--init")
+        sub_wt = self.tree / "sub"
+        git(sub_wt, "checkout", "-q", "-b", "wip")
+        (sub_wt / "s.py").write_text("x = 999\n")
+        git(sub_wt, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "wip commit")
+        wip_sha = git(sub_wt, "rev-parse", "HEAD").strip()
+        git(sub_wt, "checkout", "-q", "--detach", "HEAD~1")
+        out = self.task_cli("cleanup", rc=12)
+        self.assertIn("sub", out)
+        self.assertTrue(self.tree.exists())
+        chk = subprocess.run(["git", "-C", str(sub_wt), "cat-file", "-t", wip_sha], capture_output=True, text=True)
+        self.assertEqual(chk.returncode, 0)
+
+    @unittest.skipIf(os.name == "nt", "symbolic links need extra permissions on Windows")
+    def test_failed_bring_back_preserves_user_file_when_worktree_has_symlink(self):
+        """AC5: undo_apply must not delete a regular file the user saved in R when the worktree has a symlink to a file whose content starts with the same bytes."""
+        self.checks("green")
+        self.begin()
+        (self.tree / "big.txt").write_bytes(b"hello world\n")
+        (self.tree / "foo").symlink_to("big.txt")
+        self.task_cli("check", "wf", "green", "--cmd", OK)
+        self.task_cli("ready", "wf")
+        real = kit.git_bytes
+
+        def race(root, *args, **kw):
+            if args[0] == "apply" and "--check" not in args:
+                (self.repo / "foo").write_bytes(b"hello")
+            return real(root, *args, **kw)
+
+        with patch.object(kit, "git_bytes", side_effect=race):
+            out = self.task_cli("bring-back", rc=12)
+        self.assertTrue((self.repo / "foo").is_file() and not (self.repo / "foo").is_symlink())
+        self.assertEqual((self.repo / "foo").read_bytes(), b"hello")
+        self.assertIn("foo", out)
+
+    def test_failed_bring_back_restores_a_file_that_became_a_folder(self):
+        """Bug: the old file could not come back because the new folder still stood in its place."""
+        self.checks("green")
+        self.begin()
+        (self.tree / "app.py").unlink()
+        (self.tree / "app.py").mkdir()
+        (self.tree / "app.py/mod.py").write_bytes(b"x = 2\n")
+        (self.tree / "zsub").mkdir()
+        (self.tree / "zsub/new.txt").write_bytes(b"hello\n")
+        self.task_cli("check", "wf", "green", "--cmd", OK)
+        self.task_cli("ready", "wf")
+        (self.repo / "zsub").write_bytes(b"user file\n")
+        before = snapshot(self.repo)
+        self.assertNotIn("look at these", self.task_cli("bring-back", rc=12))
+        self.assertEqual(snapshot(self.repo), before)
+
 
 if __name__ == "__main__":
     unittest.main()

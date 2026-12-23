@@ -775,23 +775,28 @@ def undo_apply(root, repo, names, folders):
     Written by us = the new file or the start of it. Somebody may have saved a file of their own meanwhile."""
     tracked, left = set(git(repo, "ls-files", "-z").split("\0")), []
     changed = set(git(repo, "diff", "--name-only", "--no-renames", "-z").split("\0"))
-    for n in names:
+
+    def remove_folders():
+        for d in sorted(folders, reverse=True):  # deepest first; not empty: somebody uses it
+            with contextlib.suppress(OSError):
+                (repo / d).rmdir()
+    for n in sorted(names, key=lambda n: (n in tracked, n)):  # new files go first: a folder of theirs may stand where a file was
         ours, there = root / n, repo / n
+        if n in tracked:
+            remove_folders()
         if n in tracked and n not in changed or n not in tracked and not os.path.lexists(there):
             continue
         plain = there.is_file() and not there.is_symlink()
         now = there.read_bytes() if plain else None
-        mine = same_file(ours, there) or bool(now) and ours.is_file() and ours.read_bytes().startswith(now)
+        mine = same_file(ours, there) or bool(now) and ours.is_file() and not ours.is_symlink() and ours.read_bytes().startswith(now)
         if n in tracked and (mine or not os.path.lexists(there) or now == b""):  # Git removes the old file before it writes the new one
             git_bytes(repo, "checkout-index", "-f", "-z", "--stdin", input=n.encode() + b"\0", cwd=str(repo))
         elif n not in tracked and mine:
             there.unlink()
         else:
             left.append(n)
-    for d in sorted(folders, reverse=True):  # deepest first; not empty: somebody uses it
-        with contextlib.suppress(OSError):
-            (repo / d).rmdir()
-    return left
+    remove_folders()
+    return sorted(left)
 
 
 def cmd_bring_back(a, cfg):
@@ -816,7 +821,7 @@ def cmd_bring_back(a, cfg):
     env = dict(os.environ, GIT_INDEX_FILE=str(index))
     try:
         git_bytes(root, "read-tree", base, env=env)
-        there = {n for n in names if file_sha(root / n) or (root / n).is_dir()}  # a folder: a submodule
+        there = {n for n in names if file_sha(root / n) or (root / n / ".git").exists()}  # a submodule is a folder
         for how, some in (("--force-remove", set(names) - there), ("--add", there)):  # deleted ones first: a file or link may stand where a folder was
             if some:
                 git_bytes(root, "update-index", how, "-z", "--stdin", env=env, cwd=str(root), input="\0".join(sorted(some)).encode() + b"\0")
@@ -834,7 +839,7 @@ def cmd_bring_back(a, cfg):
     except KitError as e:
         print("BLOCKED: the change does not fit %s as it is now, nothing was changed there. %s" % (repo, e))
         return EXIT_BLOCKED
-    folders = {d.as_posix() for n in names for d in Path(n).parents if not (repo / d).exists()}
+    folders = {d.as_posix() for n in names for d in Path(n).parents if not (repo / d).is_dir()}
     try:
         git_bytes(repo, "apply", "--index", "--whitespace=nowarn", input=patch)
     except KitError as e:
@@ -859,14 +864,14 @@ def same_file(p, q):
 
 
 def unsaved_submodules(root):
-    """Checked-out submodules with changed, new or ignored files, or with a commit no remote has: their history goes with the worktree."""
+    """Checked-out submodules with changed, new or ignored files, or with a commit (on any branch, or stashed) no remote has: their history goes with the worktree."""
     out = []
     for line in git(root, "submodule", "status", "--recursive").splitlines():
         name = re.sub(r" \([^()]*\)$", "", line[1:]).partition(" ")[2]
         if line[0] == "-":
             continue
         files = [x[3:] for x in git(root / name, "status", "--porcelain", "-z", "--no-renames", "--ignored").split("\0") if x]
-        if any(not CACHE_DIRS & set(n.split("/")) for n in files) or not git(root / name, "for-each-ref", "--contains", "HEAD", "refs/remotes", "refs/tags"):
+        if any(not CACHE_DIRS & set(n.split("/")) for n in files) or git(root / name, "rev-list", "-n1", "HEAD", "--all", "--not", "--remotes", "--tags"):
             out.append(name)
     return out
 
