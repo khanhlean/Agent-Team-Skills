@@ -610,7 +610,7 @@ class Shipped(unittest.TestCase):
         self.assertEqual(steps["mutation"]["levels"], ["M", "L", "XL"])
         self.assertEqual((steps["break"]["levels"], steps["break"]["always_levels"]), (["M", "L", "XL"], ["L", "XL"]))
         self.assertEqual((steps["architecture"]["levels"], steps["architecture"]["always_levels"]), (["L", "XL"], ["XL"]))
-        self.assertEqual(steps["grill"]["sections"], {"spec.md": ["Actors"]})
+        self.assertEqual(steps["approve"]["sections"], {"spec.md": ["Actors"]})
 
     def test_roles(self):
         roles = kit.load()["roles"]

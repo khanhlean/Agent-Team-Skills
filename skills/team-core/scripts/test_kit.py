@@ -164,10 +164,10 @@ class Validate(unittest.TestCase):
         wf = kit.load()["workflows"]["code"]
         ids = lambda lv: [s["id"] for s in wf["steps"] if lv in s.get("levels", [lv])]
         self.assertEqual(list(wf["levels"]), ["XS", "S", "M", "L", "XL"])
-        self.assertEqual(ids("XS"), ["diagnose", "code", "green", "review", "security", "bring_back"])
-        self.assertEqual(set(ids("S")) - set(ids("XS")), {"spec"})
-        self.assertEqual(set(ids("M")) - set(ids("S")), {"grill", "tests", "red", "mutation", "break"})
-        self.assertEqual(set(ids("L")) - set(ids("M")), {"spec_critique", "architecture"})
+        self.assertEqual(ids("XS"), ["diagnose", "code", "lint", "green", "review", "security", "bring_back"])
+        self.assertEqual(set(ids("S")) - set(ids("XS")), {"grill", "spec"})
+        self.assertEqual(set(ids("M")) - set(ids("S")), {"approve", "tests", "red", "mutation", "break"})
+        self.assertEqual(set(ids("L")) - set(ids("M")), {"spec_critique", "architecture", "follow_up"})
         self.assertEqual(ids("XL"), ids("L"))  # XL always runs architecture, L only when it applies
         self.assertEqual(next(s for s in wf["steps"] if s["id"] == "security")["always_levels"], ["L", "XL"])
 

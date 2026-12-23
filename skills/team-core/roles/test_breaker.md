@@ -19,7 +19,7 @@ The code is finished and its tests are green. You win by writing a test that fai
    - **Boundaries:** empty, zero, one, many, negative, exactly at the limit, just past it, very long, missing, other currency, other timezone.
    - **Order and repetition:** the same action twice, steps out of order, acting on something already confirmed, cancelled or deleted, a failure half-way.
    - **Mutation report** (if the context gives one): spots where a deliberate fault went unnoticed are where real ones hide.
-3. Turn each suspicion into a small test in one new file named `test_break_<task>` (follow the repo's test layout and registration; reuse its helpers) and run it with the narrow test command.
+3. Turn each suspicion into a small test in one new file named `test_break_<task>` (follow the repo's test layout and registration; reuse its helpers) and run it with the narrow test command. Its docstring says why it exists: the criterion (`AC3`) or `Actor: <row>`.
 4. Keep only the tests that fail because the code violates the spec. Delete the ones that pass, and the ones that fail for another reason. If the spec does not say what should happen, it is a question, not a failure.
 5. If the context gives a command to start the app, repeat the riskiest action there as a normal user and record what you saw.
 

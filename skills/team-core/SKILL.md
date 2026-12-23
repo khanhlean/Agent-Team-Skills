@@ -82,7 +82,8 @@ These cost no AI call. They exist because a lead that grades itself, or a worker
 | Gate | What happens |
 |---|---|
 | Verdict | Roles with `verdict: true` end with `VERDICT: PASS`, `CONDITIONS` or `FAIL`. FAIL or no line: exit 12 |
-| Questions | A lead step with `needs` blocks the steps after it until the files exist. `decisions.md` comes from the grilling skill: write only answers the user really gave |
+| Questions | A lead step with `needs` blocks the steps after it until the files exist. `decisions.md` comes from the grilling skill: write only answers the user really gave. `answers: n` on a step: at least n answered questions |
+| Lint | `kit.py lint <wf> --level <L> --workdir <W> --task-dir <T> --base <ref> [--cmd "<linter> {files}"]`: blocks problems on changed lines and new Python tests without a reason; older problems are only counted. Green and every review need it on the current files |
 | Red and green | `kit.py check <wf> <step> --level <L> --workdir <W> --task-dir <T> --base <ref> --cmd "<test command>"` runs the tests and records the result. Your own word does not count. Green output that does not show how many tests ran goes to a person: use a command that prints the count |
 | Test lock | Test files are locked at the red check or before the coder runs. Adding lines is fine; changing, deleting or skipping is not. Running the test writer again unlocks them. When you write the code yourself, run the red check first at every size |
 | Access | A read-only role that changes the worktree, or a test writer that changes production code, exits 12. A role that judges by writing tests (`test_breaker`) may only add new ones. Do not edit the worktree while a role or `mutate` runs |
