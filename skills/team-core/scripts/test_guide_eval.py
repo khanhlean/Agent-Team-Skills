@@ -39,8 +39,11 @@ class GuideEval(unittest.TestCase):
             cases.write_text("\n".join(map(json.dumps, CASES)), encoding="utf-8")
             g.main(["--skills", "x=" + d, "--cases", str(cases), "--repeat", "2"])
             self.assertTrue(all("guide of " + s in run.call_args.kwargs["input"] for s in g.GUIDES))
+            del reply["total_cost_usd"]  # a CLI that gives no cost
+            run.return_value.stdout = json.dumps(reply)
+            g.main(["--skills", "x=" + d, "--cases", str(cases)])
         lines = [c.args[0] for c in out.call_args_list]
-        self.assertEqual(lines, ["x: 2/4 right, missed: b x2", "USD (list price): 0.50"])
+        self.assertEqual(lines[:2] + lines[-1:], ["x: 2/4 right, missed: b x2", "USD (list price): 0.50", "USD (list price): 0.00"])
 
     def test_without_the_cli_it_says_so(self):
         """Mutant: without this check the run ends in a Python error."""

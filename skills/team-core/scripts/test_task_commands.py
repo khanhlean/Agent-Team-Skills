@@ -447,6 +447,15 @@ class TaskCommands(unittest.TestCase):
         git(self.repo, "worktree", "move", str(self.tree), str(self.repo.parent / "moved"))
         for cmd in ("bring-back", "cleanup"):
             self.assertIn("is gone", self.task_cli(cmd, rc=2))
+        git(self.repo, "worktree", "move", str(self.repo.parent / "moved"), str(self.tree))
+        kit.save_start(self.task, repo=str(self.g.kit))
+        for cmd in ("bring-back", "cleanup"):
+            self.assertIn("checkout %s is gone" % self.g.kit, self.task_cli(cmd, rc=2))
+
+    def test_start_says_what_is_wrong(self):
+        """Mutant: without the check Git fails a moment later, with a message that does not help."""
+        self.assertIn("is not a git repo", self.start(repo=self.g.kit, rc=2))
+        self.assertIn("branch topic/old exists", (git(self.repo, "branch", "topic/old"), self.start(name="topic/old", rc=2))[1])
 
     def test_start_again_does_not_forget_a_live_worktree(self):
         """Bug: a second start for the same task folder would leave the first worktree without its clean-up."""
