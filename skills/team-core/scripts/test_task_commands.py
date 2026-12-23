@@ -70,11 +70,11 @@ class TaskCommands(unittest.TestCase):
         out = self.start()
         task = self.tasks / "wf/work/topic-one"
         self.assertTrue(task.is_dir())
-        for value in (str(task), str(self.tree), self.g.base):
+        for value in (str(task.resolve()), str(self.tree.resolve()), self.g.base):  # a temp folder may have a second name
             self.assertIn(value, out)
         self.assertEqual(git(self.tree, "branch", "--show-current"), "topic/one")
         self.assertEqual(git(self.repo, "rev-parse", "topic/one"), self.g.base)
-        self.assertIn(self.tree.as_posix(), git(self.repo, "worktree", "list", "--porcelain"))
+        self.assertIn(self.tree.resolve().as_posix(), git(self.repo, "worktree", "list", "--porcelain"))
 
     def test_fetched_default_offline_fallback_and_explicit_ref(self):
         """AC1.
