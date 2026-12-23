@@ -11,7 +11,15 @@ Goal: turn a fuzzy plan into decisions the user has explicitly made, so nobody g
 
 1. Read what already exists: the request, the draft spec, the codebase, related docs. Never ask what you can find out yourself.
 2. List the open points. Rank them by how much a wrong guess would cost (rework, data loss, a wrong promise to a customer) — most expensive first.
-3. Drop points that have a safe conventional default; note the default instead of asking.
+3. Go through every area below. Each one ends as **known** (say where you read it), **asked**, or **default**. An area you did not think about is the one that bites.
+   - Goal, and who uses the result
+   - What is out of scope
+   - Who may do or see what, role by role, including who must be refused
+   - Existing data and behaviour that will change
+   - What happens when it goes wrong: bad input, a missing record, a failure half-way
+   - How the user will judge that it is right
+   - Rollout: who is affected, when, how to undo
+4. Use a default only when it is easy to reverse and does not touch money, permissions, existing data, scope or what users see. Everything else is a question, even when you are fairly sure: "I would guess X" is a reason to ask with X as the recommendation, not to skip it.
 
 ## Asking
 
@@ -24,13 +32,19 @@ Goal: turn a fuzzy plan into decisions the user has explicitly made, so nobody g
 
 ## Stopping
 
-Stop when every remaining point either has an answer or a stated default the user accepted, or when the user says stop.
+Stop when every remaining point either has an answer or a stated default the user accepted, or when the user says stop. Never stop because you have asked "enough": the list decides, not a number. Nothing to ask is possible, but then the user still sees the defaults and confirms them.
 
 ## Output
 
-Write the outcome where the work will read it (the spec, or `decisions.md` in the task folder):
+Write `decisions.md` in the task folder (in a team workflow the engine refuses to go on without it), and carry the decisions into the spec:
 
-| # | Question | Decision | Why / source |
+```markdown
+## Asked
+| # | Question | Recommended | User's answer (their words) |
 |---|---|---|---|
 
-Then list the defaults you assumed without asking, so the user can veto any of them in one pass.
+## Defaults
+- <area>: <default chosen> (why it is safe)
+```
+
+Record only answers the user really gave. Show the Defaults list to the user so they can veto any of them in one pass.

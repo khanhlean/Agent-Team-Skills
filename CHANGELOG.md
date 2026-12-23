@@ -2,6 +2,19 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); the plugin version in `.claude-plugin/` must match the top entry.
 
+## [0.7.0] - 2026-12-23
+
+### Added
+- Gates enforced by the engine, without any extra AI call. `kit.py run` exits 12 when a reviewer says FAIL or gives no verdict, when the coder changes a locked test, when a read-only role edits files, or when the questions for the user were not answered.
+- `kit.py check`: runs the red and green test commands itself and records the result.
+- `kit.py ready`: says whether a change passed every gate on its current files, needs a person, or must not merge. It never merges.
+- `verdict` on a role; `needs`, `check` and `fresh` on a step; `floor` and `auto_merge` on a workflow; `floor` on a stack.
+- A question step from M up in `team-ops`, `team-ai`, `team-audit`, `team-doc` and `team-harness`. Before this, only `team-code` used the grilling skill.
+
+### Changed
+- `grilling` goes through a fixed list of areas, uses a default only for reversible points outside money, permissions, data, scope and what users see, and always shows the defaults.
+- `code_reviewer` reads new untracked tests, which `git diff` does not show.
+
 ## [0.6.0] - 2026-12-22
 
 ### Added

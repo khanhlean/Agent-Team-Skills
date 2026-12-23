@@ -38,7 +38,7 @@ After any edit: `python scripts/kit.py validate` and `python -m unittest discove
 
 Three layers of knowledge, never mixed: **role** = the expert's lens (framework-neutral), **stack** = knowledge of a framework (the engine detects every matching stack from the workdir, e.g. `odoo,linux`, ignoring venv/node_modules/hidden folders, and adds `## all` + `## <role>` to the prompt, and its extra `when` patterns to steps that already have diff conditions), **repo AGENTS.md** = knowledge of one repo (you put it in the context).
 
-Role frontmatter: `access` (read-only | write-tests | write-code), `vendors` (allowed, in fallback order), `prefer`, `prefer_why` (one line: why this vendor; update from `kit.py report` data), `must_differ_from` (role ids whose vendor, from this task's log, is excluded; `lead` = your own vendor), `inline: true` (you may do it yourself).
+Role frontmatter: `access` (read-only | write-tests | write-code), `vendors` (allowed, in fallback order), `prefer`, `prefer_why` (one line: why this vendor; update from `kit.py report` data), `must_differ_from` (role ids whose vendor, from this task's log, is excluded; `lead` = your own vendor), `inline: true` (you may do it yourself), `verdict: true` (must end with a `VERDICT:` line that the engine reads).
 
 ## Two layers of decision
 
@@ -67,13 +67,30 @@ Task folders that do not belong in a repo live under `${TEAM_CORE_TASKS:-~/.team
    - `role` step: write a context file (facts only, below), then
      `kit.py run <workflow> <step> --level <L> --workdir <W> --task-dir <T> --context <file> --lead <you> [--base <ref>]`
      Run it in the background for long steps and wait for exit.
-     Exit 0: read the `RESULT:` file. 10: skipped (level or diff condition), go on. 11: ask the user the printed question (a condition, or the rework limit); on yes re-run with `--approved`. 1: stop and hand over to the user. 2: config/argument error, fix it.
-   - Doing a role step yourself (`inline: true` only): do it, then `kit.py log --task-dir <T> --workflow <wf> --step <s> --vendor <you> --lead <you> --reason "..."`. The engine checks the rule here too.
+     Exit 0: read the `RESULT:` file. 10: skipped (level or diff condition), go on. 11: ask the user the printed question (a condition, or the rework limit); on yes re-run with `--approved`. 1: stop and hand over to the user. 2: config/argument error, fix it. 12: a gate failed; the printed reason says which (see Gates). Never work around it.
+   - Doing a role step yourself (`inline: true` only): do it, then `kit.py log --task-dir <T> --workflow <wf> --step <s> --level <L> --vendor <you> --lead <you> --reason "..."`. The engine checks the rule here too.
    - Skipping a step for a reason the engine cannot see (e.g. tests already provided by QA): `kit.py log ... --status skip --reason "..."`.
 3. Steps whose `when` looks at the diff need `--base <ref>`; run them after the code exists.
 4. End: `kit.py report --task-dir <T> --lang <vi|en>` (`vi` when the user writes Vietnamese) prints tokens, time and cost per run. Paste its output unchanged at the end of your final report, every time, also when the run stopped early: the user follows cost-effectiveness with it. If repeated rounds or failed attempts take more than about a third of the cost, add one line on the cause and how to avoid it next time (e.g. a clearer spec, a smaller size). `--details` adds reason, effort and diversity.
 
 `--dry-run` prints the vendor order and exact commands without calling anything.
+
+## Gates the engine enforces
+
+These cost no AI call. They exist because a lead that grades itself, or a worker that ignores its prompt, used to pass unnoticed.
+
+| Gate | What happens |
+|---|---|
+| Verdict | Roles with `verdict: true` end with `VERDICT: PASS`, `CONDITIONS` or `FAIL`. FAIL or no line: exit 12 |
+| Questions | A lead step with `needs` blocks the steps after it until the files exist. `decisions.md` comes from the grilling skill: write only answers the user really gave |
+| Red and green | `kit.py check <wf> <step> --level <L> --workdir <W> --task-dir <T> --base <ref> --cmd "<test command>"` runs the tests and records the result. Your own word does not count. Green output that does not show how many tests ran goes to a person: use a command that prints the count |
+| Test lock | Test files are locked at the red check or before the coder runs. Adding lines is fine; changing, deleting or skipping is not. Running the test writer again unlocks them. When you write the code yourself, run the red check first at every size |
+| Access | A read-only role that changes the worktree, or a test writer that changes production code, exits 12. Do not edit the worktree while a role runs |
+| Size | `floor` in the workflow and the stack: a diff that touches those things needs at least that size |
+
+`kit.py ready <wf> --level <L> --workdir <W> --task-dir <T> --base <ref>` puts them together: 0 = every gate passed on the current files, 11 = passed but a person decides (sizes outside `auto_merge`, same-vendor review, a skipped check, a diff bigger than its size), 12 = do not merge, with the reasons. It never merges. An answer of 0 is not permission to merge: that is the user's rule to give.
+
+What it cannot see: weak tests that pass, added lines that quietly disable a test, and a `decisions.md` that was made up.
 
 ## One role, no workflow
 

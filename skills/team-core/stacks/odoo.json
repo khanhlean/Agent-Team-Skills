@@ -1,7 +1,11 @@
 {
   "name": "odoo",
-  "_note": "detect: globs in workdir; a match selects this stack. when.<role>: extra conditions, merged only into steps that already have diff-based conditions. Prompt notes live in odoo.md.",
+  "_note": "detect: globs in workdir; a match selects this stack. when.<role>: extra conditions, merged only into steps that already have diff-based conditions. floor: a diff matching this needs at least the workflow's floor level (a new model's access line alone does not). Prompt notes live in odoo.md.",
   "detect": ["__manifest__.py", "*/__manifest__.py", "*/*/__manifest__.py"],
+  "floor": {
+    "paths": ["*ir_rule*", "*/migrations/*"],
+    "diff_regex": ["^\\+.*\\.sudo\\(", "^\\+.*SUPERUSER_ID", "^\\+.*auth=['\"](public|none)", "^\\+.*model=['\"]ir\\.rule"]
+  },
   "when": {
     "security_reviewer": {
       "paths": ["*ir.model.access.csv", "*ir_rule*", "*/security/*.xml"],

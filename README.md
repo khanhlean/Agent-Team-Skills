@@ -57,7 +57,7 @@ The agent team (`team-*`) needs at least one AI CLI on `PATH`, and works best wi
 | [`diagnose`](skills/diagnose/SKILL.md) | Something is broken, flaky or slow. Reproduce, hypothesise, isolate, prove the root cause, lock it with a regression test |
 | [`code-review`](skills/code-review/SKILL.md) | Review a diff, branch or PR against its spec and the repo's own conventions; findings come ranked and each one has a failure scenario |
 | [`to-spec`](skills/to-spec/SKILL.md) | Turn a vague request into a short spec with numbered, testable acceptance criteria |
-| [`grilling`](skills/grilling/SKILL.md) | Stress-test a plan: one question at a time, each with a recommended answer |
+| [`grilling`](skills/grilling/SKILL.md) | Stress-test a plan: one question at a time, each with a recommended answer; defaults are shown, not hidden |
 | [`tdd`](skills/tdd/SKILL.md) | Build or fix test-first: red → green → refactor |
 | [`handoff`](skills/handoff/SKILL.md) | Stop now and let another session, agent or person continue without re-discovering anything |
 | [`pr-description`](skills/pr-description/SKILL.md) | Write a PR title and body from the real diff and test evidence |
@@ -87,6 +87,8 @@ The agent team (`team-*`) needs at least one AI CLI on `PATH`, and works best wi
 ```
 
 The last one loads `team-code`. The lead shows you the plan from `kit.py plan code --level M` and waits for your "ok", then drives each step. The final report ends with tokens, time and cost per run (`kit.py report`), so you can see which step or repeated round the money went to.
+
+`kit.py ready` then says whether every gate passed on the current files (recorded red and green runs, unchanged tests, review verdicts, answered questions). It never merges.
 
 Check the engine without calling any AI:
 
