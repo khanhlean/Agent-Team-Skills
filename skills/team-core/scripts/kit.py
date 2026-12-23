@@ -816,8 +816,10 @@ def cmd_bring_back(a, cfg):
     env = dict(os.environ, GIT_INDEX_FILE=str(index))
     try:
         git_bytes(root, "read-tree", base, env=env)
-        git_bytes(root, "update-index", "--add", "--remove", "-z", "--stdin", env=env, cwd=str(root),
-                  input="\0".join(sorted(names, key=lambda n: os.path.lexists(root / n))).encode() + b"\0")  # deleted ones first: a file may stand where a folder was
+        there = {n for n in names if file_sha(root / n) or (root / n).is_dir()}  # a folder: a submodule
+        for how, some in (("--force-remove", set(names) - there), ("--add", there)):  # deleted ones first: a file or link may stand where a folder was
+            if some:
+                git_bytes(root, "update-index", how, "-z", "--stdin", env=env, cwd=str(root), input="\0".join(sorted(some)).encode() + b"\0")
         moved = git_bytes(root, "diff", "--name-only", "--ignore-submodules=dirty", "-z", env=env)  # the index just written against the files
         patch = git_bytes(root, "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "diff", "--cached", "--binary", "--full-index", "--no-renames",
                           "--no-ext-diff", "--no-textconv", "--no-color", base, env=env)
@@ -861,7 +863,10 @@ def unsaved_submodules(root):
     out = []
     for line in git(root, "submodule", "status", "--recursive").splitlines():
         name = re.sub(r" \([^()]*\)$", "", line[1:]).partition(" ")[2]
-        if line[0] != "-" and (git(root / name, "status", "--porcelain", "--ignored") or not git(root / name, "for-each-ref", "--contains", "HEAD", "refs/remotes")):
+        if line[0] == "-":
+            continue
+        files = [x[3:] for x in git(root / name, "status", "--porcelain", "-z", "--no-renames", "--ignored").split("\0") if x]
+        if any(not CACHE_DIRS & set(n.split("/")) for n in files) or not git(root / name, "for-each-ref", "--contains", "HEAD", "refs/remotes", "refs/tags"):
             out.append(name)
     return out
 

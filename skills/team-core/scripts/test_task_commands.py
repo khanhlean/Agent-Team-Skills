@@ -685,6 +685,54 @@ class TaskCommands(unittest.TestCase):
         self.assertEqual((self.repo / "tests").read_bytes(), b"now a file\n")
         self.assertEqual(git(self.repo, "diff", "--cached", "--name-only").splitlines(), ["tests", "tests/test_old.py"])
 
+    @unittest.skipIf(os.name == "nt", "symbolic links need extra permissions on Windows")
+    def test_bring_back_handles_directory_replaced_by_symlink(self):
+        """AC5: bring-back must copy and stage a change that replaces a tracked directory with a symlink."""
+        self.checks("green")
+        self.begin()
+        (self.tree / "tests/test_old.py").unlink()
+        (self.tree / "tests").rmdir()
+        (self.tree / "tests").symlink_to("app.py")
+        self.task_cli("check", "wf", "green", "--cmd", OK)
+        self.task_cli("ready", "wf")
+        self.task_cli("bring-back", rc=0)
+        self.assertTrue((self.repo / "tests").is_symlink())
+        self.assertEqual(os.readlink(self.repo / "tests"), "app.py")
+
+    def test_bring_back_removes_new_directories_when_apply_fails_half_way(self):
+        """AC5: bring-back must exit 12 and leave R unchanged (including no leftover new directories) when apply fails."""
+        self.checks("green")
+        self.begin()
+        (self.tree / "aaa_dir/sub").mkdir(parents=True)
+        (self.tree / "aaa_dir/sub/new.py").write_bytes(b"x = 2\n")
+        (self.tree / "zsub").mkdir()
+        (self.tree / "zsub/new.txt").write_bytes(b"hello\n")
+        self.task_cli("check", "wf", "green", "--cmd", OK)
+        self.task_cli("ready", "wf")
+        (self.repo / "zsub").write_bytes(b"user file\n")
+        before = snapshot(self.repo)
+        self.task_cli("bring-back", rc=12)
+        self.assertEqual(snapshot(self.repo), before)
+        self.assertFalse((self.repo / "aaa_dir").exists())
+
+    def test_cleanup_allows_clean_submodule_with_python_cache(self):
+        """AC6: cleanup must remove a clean worktree when its submodule only has ignored cache files like __pycache__."""
+        sub_src = self.repo.parent / "sub_src"
+        sub_src.mkdir()
+        git(sub_src, "init", "-q")
+        (sub_src / ".gitignore").write_text("__pycache__/\n")
+        (sub_src / "s.py").write_text("x = 1\n")
+        git(sub_src, "add", ".gitignore", "s.py")
+        git(sub_src, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "sub init")
+        git(self.repo, "-c", "protocol.file.allow=always", "submodule", "-q", "add", str(sub_src), "sub")
+        git(self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "add sub")
+        self.begin()
+        git(self.tree, "-c", "protocol.file.allow=always", "submodule", "-q", "update", "--init")
+        (self.tree / "sub/__pycache__").mkdir()
+        (self.tree / "sub/__pycache__/s.cpython-314.pyc").write_bytes(b"\x00\x01")
+        self.task_cli("cleanup", rc=0)
+        self.assertFalse(self.tree.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
