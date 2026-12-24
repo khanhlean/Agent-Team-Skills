@@ -109,6 +109,7 @@ Most of it is optional. Put these in your `AGENTS.md`/`CLAUDE.md` or your enviro
 | Machine label for scores | `TEAM_CORE_MACHINE=<name>` (hashed before writing) | Hostname + MAC, hashed |
 | Per-task logs | `TEAM_CORE_STATE=<dir>` | `~/.team-core/state` |
 | Task folders outside repos | `TEAM_CORE_TASKS=<dir>` | `~/.team-core/tasks` |
+| Worktree of a task | `kit.py start --path <dir>` | `~/.team-core/worktrees/<repo>-<branch>` |
 | CLI flags and models | `skills/team-core/vendors.json` | Models used at the last test |
 
 ## Compatibility

@@ -727,15 +727,16 @@ def cmd_start(a, cfg):
         raise KitError("%s is not a git repo" % a.repo)
     git(root, "check-ref-format", "--branch", a.name)
     slug = a.name.replace("/", "-")
-    path = Path(a.path or root.parent / ("%s-%s" % (root.name, slug))).resolve()
+    place = Path(a.path or Path.home() / ".team-core" / "worktrees" / ("%s-%s" % (root.name, slug)))
+    path = place.resolve()
     tasks = Path(os.environ.get("TEAM_CORE_TASKS") or Path.home() / ".team-core" / "tasks").expanduser()
     task = Path(a.task_dir or tasks / a.workflow / root.name / slug).resolve()
     if git(root, "for-each-ref", "refs/heads/" + a.name).strip():
         raise KitError("branch %s exists" % a.name)
-    if path.exists():
-        raise KitError("%s exists" % path)
+    if place.is_symlink() or path.exists():
+        raise KitError("%s exists: choose another place with --path" % place)
     if task.is_dir() and Path(read_start(task).get("workdir", task / "-")).exists():
-        raise KitError("%s belongs to a task that still has a worktree" % task)
+        raise KitError("%s belongs to a task that still has a worktree: choose another folder with --task-dir" % task)
     ref = a.from_ref
     if not ref and "origin" in git(root, "remote").split():
         try:
