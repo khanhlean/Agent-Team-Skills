@@ -5,7 +5,7 @@
   python kit.py start code --level M --repo R --name N [--from REF] [--lead claude]   (worktree + branch + task folder; after it the commands
                 below need only --task-dir T: level, workdir, base and lead are remembered)
   python kit.py checks code --task-dir T [--cmd "<full tests>" --narrow "<narrow tests>"]   (lint, green, verify, mutate; stops at the first failure)
-  python kit.py bring-back --task-dir T   (stages the change in the main checkout)   |   cleanup --task-dir T   (removes the worktree)
+  python kit.py bring-back --task-dir T [--approved]   (stages the change in the main checkout; 11: other work there, ask the user)   |   cleanup --task-dir T   (removes the worktree)
   python kit.py plan code --level M [--lead claude] [--workdir W | --stack odoo[,linux]|none]
   python kit.py run code review --level M --workdir W --task-dir T --context C --lead claude
                 [--base REF] [--vendor X --reason "..."] [--stack X[,Y]|none] [--approved] [--dry-run]
@@ -799,6 +799,19 @@ def undo_apply(root, repo, names, folders):
     return sorted(left)
 
 
+def others_work(repo):
+    """What somebody else may be working on in this checkout: lines to show the user, and a mark that changes when any of it does."""
+    lines, marks = [], [git(repo, "rev-parse", "--revs-only", "HEAD"), git(repo, "branch", "--show-current"), git(repo, "ls-files", "-s", "-z")]
+    for x in filter(None, git(repo, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all").split("\0")):
+        lines.append("not committed: " + x[3:])
+        marks.append("%s %s%s" % (x, file_sha(repo / x[3:]), kind(repo / x[3:])))
+        if not (repo / x[3:].rstrip("/")).is_symlink() and (repo / x[3:] / ".git").exists():  # a submodule or another repo is one line here, whatever happens inside
+            marks.append(others_work(repo / x[3:])[1])
+    if marks[0].strip() and git(repo, "remote").strip():  # no commit yet, or no remote: nothing to push
+        lines += ["not pushed: " + x for x in git(repo, "log", "--format=%h %s", "HEAD", "--not", "--remotes").splitlines()]
+    return lines, hashlib.sha256("\0".join(marks + lines).encode("utf-8", "surrogateescape")).hexdigest()
+
+
 def cmd_bring_back(a, cfg):
     """The change of the worktree, staged in the checkout it came from: all of it or nothing."""
     saved, root = started(a)
@@ -839,6 +852,15 @@ def cmd_bring_back(a, cfg):
     except KitError as e:
         print("BLOCKED: the change does not fit %s as it is now, nothing was changed there. %s" % (repo, e))
         return EXIT_BLOCKED
+    asked = state_dir(task) / "bring_back.asked"
+    lines, mark = others_work(repo)
+    mark += " " + approved  # a yes counts for this change and for what the user was shown, nothing later
+    if lines and not (a.approved and asked.is_file() and asked.read_text(encoding="utf-8") == mark):
+        asked.write_text(mark, encoding="utf-8")
+        print("ASK: %s has work that is not committed or not pushed; another workflow may be running there. Nothing was changed.\n%s%s\n"
+              "Show the user this list and ask whether to stage the change there now (if the user agrees, rerun with --approved)"
+              % (repo, "\n".join("- " + x for x in lines[:20]), "\n- and %d more" % (len(lines) - 20) if len(lines) > 20 else ""))
+        return EXIT_ASK
     folders = {d.as_posix() for n in names for d in Path(n).parents if not (repo / d).is_dir()}
     try:
         git_bytes(repo, "apply", "--index", "--whitespace=nowarn", input=patch)
@@ -2489,7 +2511,8 @@ def main(argv=None):
     for f in ("--task-dir", "--mutant", "--reason"):
         p.add_argument(f, required=True)
     command("ready", every, ["workflow"], help="may this change merge: 0 yes, 11 a person decides, 12 no")
-    command("bring-back", (), optional=(), help="stage the change in the checkout 'start' came from")
+    p = command("bring-back", (), optional=(), help="stage the change in the checkout 'start' came from; asks first (11) when other work is under way there")
+    p.add_argument("--approved", action="store_true", help="the user said yes to what the last call listed")
     p = command("cleanup", (), optional=(), help="remove the worktree and its branch when nothing would be lost")
     p.add_argument("--drop-ignored", action="store_true", help="also delete files that Git ignores and that exist only in the worktree")
     p = sub.add_parser("report", help="tokens, time and cost of every run, ready to paste into the final report")

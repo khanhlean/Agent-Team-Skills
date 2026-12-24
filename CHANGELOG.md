@@ -2,6 +2,11 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); the plugin version in `.claude-plugin/` must match the top entry.
 
+## [0.10.1] - 2026-12-24
+
+### Changed
+- `kit.py bring-back` asks first (exit 11) when the main checkout has uncommitted files or unpushed commits: another workflow may be running there. `--approved` counts only for the state the user was shown; anything that changes after that is asked again.
+
 ## [0.10.0] - 2026-12-23
 
 ### Added
