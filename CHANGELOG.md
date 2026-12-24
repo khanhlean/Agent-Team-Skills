@@ -2,6 +2,11 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); the plugin version in `.claude-plugin/` must match the top entry.
 
+## [0.10.2] - 2026-12-24
+
+### Changed
+- `kit.py start` makes the worktree in `~/.team-core/worktrees/<repo>-<branch>` instead of beside the repo, so it also works for a repo in a folder you cannot write to, such as `/opt`. `--path` still chooses another place, for example when a container only mounts the folder of the repo.
+
 ## [0.10.1] - 2026-12-24
 
 ### Changed

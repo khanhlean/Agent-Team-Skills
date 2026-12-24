@@ -35,9 +35,10 @@ class TaskCommands(unittest.TestCase):
         self.addCleanup(self.g.doCleanups)
         self.g.setUp()
         self.repo, self.task = self.g.work, self.g.task
-        self.tree = self.repo.parent / "work-topic-one"
+        home = self.repo.parent / "home"
+        self.tree = home / ".team-core/worktrees/work-topic-one"
         self.tasks = self.repo.parent / "tasks"
-        env = patch.dict(os.environ, TEAM_CORE_TASKS=str(self.tasks))
+        env = patch.dict(os.environ, TEAM_CORE_TASKS=str(self.tasks), HOME=str(home), USERPROFILE=str(home))
         env.start()
         self.addCleanup(env.stop)
         self.prefix = ("--kit", str(self.g.kit))
@@ -75,6 +76,55 @@ class TaskCommands(unittest.TestCase):
         self.assertEqual(git(self.tree, "branch", "--show-current"), "topic/one")
         self.assertEqual(git(self.repo, "rev-parse", "topic/one"), self.g.base)
         self.assertIn(self.tree.resolve().as_posix(), git(self.repo, "worktree", "list", "--porcelain"))
+
+    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0, "needs folder permissions that count")
+    def test_start_works_when_the_folder_of_the_repo_is_read_only(self):
+        """Bug: a repo in /opt could not be started, the worktree went beside it."""
+        shared = self.repo.parent / "shared"
+        shared.mkdir()
+        git(self.repo, "clone", "-q", ".", str(shared / "work"))
+        shared.chmod(0o555)
+        self.addCleanup(shared.chmod, 0o755)
+        self.start(repo=shared / "work")
+        self.assertTrue(self.tree.is_dir())
+
+    def test_start_names_the_way_out_when_the_place_is_taken(self):
+        """Actor: someone with two repos of the same name, whose worktrees now share one folder."""
+        self.start()
+        twin = self.repo.parent / "twin" / "work"
+        git(self.repo, "clone", "-q", ".", str(twin))
+        before = snapshot(twin)
+        self.assertIn("--path", self.start(repo=twin, rc=2))
+        path = self.repo.parent / "other"
+        self.assertIn("--task-dir", self.start("--path", path, repo=twin, rc=2))
+        self.assertEqual((snapshot(twin), path.exists()), (before, False))
+        self.start("--path", path, "--task-dir", self.task, repo=twin)
+        self.assertEqual([kit.read_start(t)["workdir"] for t in (self.tasks / "wf/work/topic-one", self.task)],
+                         [str(self.tree.resolve()), str(path.resolve())])
+
+    @unittest.skipIf(os.name == "nt", "links need a privilege on Windows")
+    def test_start_does_not_follow_a_link_that_leads_nowhere(self):
+        """Actor: someone whose link at that place points to a removed disk; the worktree must not appear behind it."""
+        self.tree.parent.mkdir(parents=True)
+        self.tree.symlink_to(self.repo.parent / "gone")
+        self.assertIn("--path", self.start(rc=2))
+        self.assertTrue(self.tree.is_symlink() and not self.tree.exists())
+        self.assertEqual(git(self.repo, "branch", "--list", "topic/one"), "")
+
+    def test_a_worktree_beside_the_repo_can_still_be_finished(self):
+        """Actor: someone who started a task before the default place changed."""
+        self.checks("green")
+        beside = self.repo.parent / "work-topic-one"
+        self.begin("--path", beside)
+        (beside / "app.py").write_text("changed = 1\n")
+        self.task_cli("check", "wf", "green", "--cmd", OK)
+        self.task_cli("ready", "wf")
+        self.task_cli("bring-back")
+        self.assertEqual(git(self.repo, "show", ":app.py"), "changed = 1")
+        git(self.repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "done")
+        self.task_cli("cleanup")
+        self.assertFalse(beside.exists())
+        self.assertEqual(git(self.repo, "branch", "--list", "topic/one"), "")
 
     def test_fetched_default_offline_fallback_and_explicit_ref(self):
         """AC1.
