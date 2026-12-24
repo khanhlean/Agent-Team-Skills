@@ -311,7 +311,8 @@ class TaskCommands(unittest.TestCase):
         self.task_cli("check", "wf", "green", "--cmd", OK)
         self.task_cli("ready", "wf", rc=11)
         self.g.put("unrelated", "keep")
-        out = self.task_cli("bring-back")
+        self.task_cli("bring-back", rc=11)
+        out = self.task_cli("bring-back", "--approved")
         for name in ("app.py", "windows", "new.bin"):
             self.assertEqual((self.repo / name).read_bytes(), (self.tree / name).read_bytes())
         for name in ("windows", "app.py"):
@@ -529,8 +530,9 @@ class TaskCommands(unittest.TestCase):
                 raise kit.KitError("disk full")
             return real(root, *args, **kw)
 
+        self.task_cli("bring-back", rc=11)
         with patch.object(kit, "git_bytes", side_effect=fails):
-            self.assertIn("disk full", self.task_cli("bring-back", rc=12))
+            self.assertIn("disk full", self.task_cli("bring-back", "--approved", rc=12))
         self.assertEqual(snapshot(self.repo), before)
 
     def test_a_failed_bring_back_keeps_what_the_user_saved_meanwhile(self):
@@ -613,6 +615,131 @@ class TaskCommands(unittest.TestCase):
         self.task_cli("ready", "wf")
         self.task_cli("bring-back")
 
+    def test_bring_back_asks_before_it_joins_uncommitted_work(self):
+        """Bug: with other work uncommitted in the checkout (another workflow may be running) the change was staged without asking."""
+        def edit():
+            (self.repo / "tests/test_old.py").write_bytes(b"theirs\n")
+
+        def new_file():
+            self.g.put("their notes.txt", "x")
+
+        def staged():
+            self.g.put("staged.txt", "x")
+            git(self.repo, "add", "staged.txt")
+        self.approved_tree()
+        for name, change in (("tests/test_old.py", edit), ("their notes.txt", new_file), ("staged.txt", staged)):
+            with self.subTest(name):
+                change()
+                before = snapshot(self.repo)
+                out = self.task_cli("bring-back", "--approved", rc=11)  # a yes to something else, or to nothing, does not count
+                self.assertIn(name, out)
+                self.assertIn("--approved", out)
+                self.assertEqual(snapshot(self.repo), before)
+        self.task_cli("bring-back", rc=11)
+        self.task_cli("bring-back", "--approved")
+        self.assertEqual((self.repo / "app.py").read_bytes(), b"x = 2\n")
+        self.assertEqual((self.repo / "tests/test_old.py").read_bytes(), b"theirs\n")
+
+    def test_bring_back_asks_again_when_the_same_file_was_edited_again(self):
+        """Bug: a yes must not cover what another workflow writes after the question, even in a file already listed."""
+        self.approved_tree()
+        self.g.put("theirs.txt", "one")
+        self.task_cli("bring-back", rc=11)
+        self.g.put("theirs.txt", "two")
+        self.task_cli("bring-back", "--approved", rc=11)
+        self.task_cli("bring-back", "--approved")
+
+    def test_bring_back_asks_again_when_only_the_staged_part_changed(self):
+        """Bug: 'git add -p' by another workflow after the question left status, size and time as they were, so the old yes still counted."""
+        self.approved_tree()
+        old = self.repo / "tests/test_old.py"
+        old.write_bytes(b"one\n")
+        git(self.repo, "add", "tests/test_old.py")
+        old.write_bytes(b"both\n")
+        self.task_cli("bring-back", rc=11)
+        blob = subprocess.check_output(["git", "-C", str(self.repo), "hash-object", "-w", "--stdin"], input=b"two\n").decode().strip()
+        git(self.repo, "update-index", "--cacheinfo", "100644,%s,tests/test_old.py" % blob)
+        before = snapshot(self.repo)
+        self.task_cli("bring-back", "--approved", rc=11)
+        self.assertEqual(snapshot(self.repo), before)
+
+    def test_bring_back_asks_again_when_an_edit_kept_size_and_time(self):
+        """Bug: an edit of the same size with its old time put back was covered by the earlier yes."""
+        self.approved_tree()
+        self.g.put("theirs.txt", "one")
+        at = (self.repo / "theirs.txt").stat()
+        self.task_cli("bring-back", rc=11)
+        self.g.put("theirs.txt", "two")
+        os.utime(self.repo / "theirs.txt", ns=(at.st_atime_ns, at.st_mtime_ns))
+        self.task_cli("bring-back", "--approved", rc=11)
+
+    def test_bring_back_asks_again_when_more_commits_count_as_unpushed(self):
+        """Bug: a remote branch that went away after the question made commits unpushed, and the earlier yes covered them unseen."""
+        git(self.repo, "remote", "add", "origin", str(self.repo.parent / "gone.git"))
+        git(self.repo, "update-ref", "refs/remotes/origin/work", "HEAD")
+        self.approved_tree()
+        self.g.put("theirs.txt", "x")
+        self.assertNotIn("not pushed", self.task_cli("bring-back", rc=11).split("- ", 1)[1])
+        git(self.repo, "update-ref", "-d", "refs/remotes/origin/work")
+        self.assertIn("- not pushed: ", self.task_cli("bring-back", "--approved", rc=11))
+
+    def test_bring_back_asks_again_when_a_repo_inside_changed(self):
+        """Bug: the checkout shows a changed submodule, or a new repo inside it, as one line, so further edits in there kept the earlier yes."""
+        sub_src = self.repo.parent / "sub_src"
+        for path in (sub_src, self.repo / "new repo"):  # the second one has no commit
+            path.mkdir()
+            git(path, "init", "-q")
+            (path / "s.py").write_bytes(b"x = 1\n")
+        git(sub_src, "add", "s.py")
+        git(sub_src, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "sub")
+        git(self.repo, "-c", "protocol.file.allow=always", "submodule", "-q", "add", str(sub_src), "sub")
+        git(self.repo, "commit", "-qm", "sub")
+        self.approved_tree()
+        for name in ("sub/s.py", "new repo/s.py"):
+            with self.subTest(name):
+                (self.repo / name).write_bytes(b"x = 2\n")
+                self.task_cli("bring-back", rc=11)
+                (self.repo / name).write_bytes(b"x = 3\n")
+                self.task_cli("bring-back", "--approved", rc=11)
+        self.task_cli("bring-back", "--approved")
+
+    @unittest.skipIf(os.name == "nt", "needs symbolic links")
+    def test_a_link_to_a_repo_is_only_a_link(self):
+        """Bug: a link to another repo was followed: work over there took the yes back, and links to the checkout itself were read in circles."""
+        other = self.repo.parent / "other"
+        other.mkdir()
+        git(other, "init", "-q")
+        self.approved_tree()
+        (self.repo / "link").symlink_to(other)
+        self.task_cli("bring-back", rc=11)
+        (other / "elsewhere.txt").write_bytes(b"x")
+        self.task_cli("bring-back", "--approved")
+
+    def test_bring_back_asks_when_the_checkout_has_unpushed_commits(self):
+        """Bug: commits that no remote has may belong to a workflow under way; pushed ones, or a repo without a remote, need no question."""
+        remote = self.repo.parent / "remote.git"
+        subprocess.check_call(["git", "init", "-q", "--bare", str(remote)])
+        git(self.repo, "remote", "add", "origin", str(remote))
+        git(self.repo, "push", "-q", "origin", "HEAD")
+        self.approved_tree()
+        self.g.put("theirs.txt", "x")
+        git(self.repo, "add", "theirs.txt")
+        git(self.repo, "commit", "-qm", "their half-done work")
+        before = snapshot(self.repo)
+        self.assertIn("their half-done work", self.task_cli("bring-back", rc=11))
+        self.assertEqual(snapshot(self.repo), before)
+        git(self.repo, "push", "-q", "origin", "HEAD")
+        self.task_cli("bring-back")
+
+    def test_a_yes_does_not_open_a_real_block(self):
+        """Bug: --approved is for the question only; an overlapping uncommitted file stays blocked."""
+        self.approved_tree()
+        (self.repo / "app.py").write_bytes(b"theirs\n")
+        before = snapshot(self.repo)
+        for args in ((), ("--approved",)):
+            self.task_cli("bring-back", *args, rc=12)
+        self.assertEqual(snapshot(self.repo), before)
+
     def test_bring_back_does_not_half_apply_on_untracked_path_collision(self):
         """AC5: bring-back must exit 12 and leave R unchanged when the change does not apply."""
         self.checks("green")
@@ -624,7 +751,8 @@ class TaskCommands(unittest.TestCase):
         self.task_cli("ready", "wf")
         (self.repo / "sub").write_bytes(b"user file\n")
         before = snapshot(self.repo)
-        self.task_cli("bring-back", rc=12)
+        self.task_cli("bring-back", rc=11)
+        self.task_cli("bring-back", "--approved", rc=12)
         self.assertEqual(snapshot(self.repo), before)
 
     def test_cleanup_refuses_staged_uncommitted_change(self):
@@ -711,7 +839,8 @@ class TaskCommands(unittest.TestCase):
         self.task_cli("ready", "wf")
         (self.repo / "zsub").write_bytes(b"user file\n")
         before = snapshot(self.repo)
-        self.task_cli("bring-back", rc=12)
+        self.task_cli("bring-back", rc=11)
+        self.task_cli("bring-back", "--approved", rc=12)
         self.assertEqual(snapshot(self.repo), before)
         self.assertFalse((self.repo / "aaa_dir").exists())
 
@@ -805,7 +934,8 @@ class TaskCommands(unittest.TestCase):
         self.task_cli("ready", "wf")
         (self.repo / "zsub").write_bytes(b"user file\n")
         before = snapshot(self.repo)
-        self.assertNotIn("look at these", self.task_cli("bring-back", rc=12))
+        self.task_cli("bring-back", rc=11)
+        self.assertNotIn("look at these", self.task_cli("bring-back", "--approved", rc=12))
         self.assertEqual(snapshot(self.repo), before)
 
 

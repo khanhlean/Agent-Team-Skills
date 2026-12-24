@@ -35,7 +35,7 @@ A round costs as much as the first one. Wait for tests, review and security, the
 ## Finish
 
 1. `kit.py ready code --task-dir <T>`.
-2. `kit.py bring-back --task-dir <T>` stages the change in the main checkout; run the tests there. Or push the branch when the user wants a PR. Commit only when the user says so, never with `--no-verify`.
+2. `kit.py bring-back --task-dir <T>` stages the change in the main checkout; run the tests there. Exit 11: work there is not committed or not pushed, maybe another workflow's. Show the user the list and wait for the answer; `--approved` only after a yes. Or push the branch when the user wants a PR. Commit only when the user says so, never with `--no-verify`.
 3. Only when those tests pass: `kit.py cleanup --task-dir <T>` removes the worktree. It refuses while work exists only there; `--drop-ignored` only after you looked at the files it names.
 4. Report: size, the answer of `ready` with its reasons, test result, verdicts and findings, what is staged, what is left, and the `kit.py report` table.
 
