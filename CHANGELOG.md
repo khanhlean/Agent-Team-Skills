@@ -2,6 +2,17 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); the plugin version in `.claude-plugin/` must match the top entry.
 
+## [0.12.0] - 2026-12-25
+
+### Added
+- A worker that gets feedback goes on in its own session instead of a new one reading everything again: `code` for two rounds, then a new worker; `review`, `security` and `break` up to size L, always new at XL. Also with `--delegate` (exit 13 then prints `CONTINUE:` for `ek_thread_send`; give `finish` the `--thread`). `kit.py run --new` forces a new worker. A failure or another vendor starts a new one too.
+- The next worker is told about the edits of one that stopped part way, for example when its quota ran out.
+- `kit.py report` marks resumed runs, and counts only the tokens and cost of that round.
+
+### Fixed
+- A vendor whose failed attempt left edits behind could still be chosen to review them. It now counts as an author.
+- A retry of a delegated step goes to a vendor that has not failed yet.
+
 ## [0.11.0] - 2026-12-24
 
 ### Added

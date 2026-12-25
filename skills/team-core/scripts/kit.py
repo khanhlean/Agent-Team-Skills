@@ -8,11 +8,12 @@
   python kit.py bring-back --task-dir T [--approved]   (stages the change in the main checkout; 11: other work there, ask the user)   |   cleanup --task-dir T   (removes the worktree)
   python kit.py plan code --level M [--lead claude] [--workdir W | --stack odoo[,linux]|none]
   python kit.py run code review --level M --workdir W --task-dir T --context C --lead claude
-                [--base REF] [--vendor X --reason "..."] [--stack X[,Y]|none] [--approved] [--dry-run]
+                [--base REF] [--vendor X --reason "..."] [--stack X[,Y]|none] [--approved] [--new] [--dry-run]
+  (a step with 'resume' goes on in the session of its last worker; --new starts a new one)
   (stack: auto-detected via stacks/<x>.json 'detect' in the workdir; notes in stacks/<x>.md are appended to the prompt)
   python kit.py run --role security_reviewer --effort high --workdir W --task-dir T --context C --lead claude
   python kit.py run ... --delegate   (prints a call for the lead's own delegate tool instead of starting a CLI; then:)
-  python kit.py finish --task-dir T --step review --ref <task id>   |   --failed "why"   (the checks and the log entry of that run)
+  python kit.py finish --task-dir T --step review --ref <task id> --thread <child thread id>   |   --failed "why"   (the checks and the log entry of that run)
   python kit.py log --task-dir T --workflow code --step code --vendor claude --lead claude
                 [--status ok|skip] --reason "..."
   python kit.py check code green --level M --workdir W --task-dir T --base REF --cmd "<test command>"   (red|green, run by the engine)
@@ -229,6 +230,13 @@ def validate(cfg):
             errs.append(w + "price_per_mtok needs a number for each of %s" % ", ".join(TOKEN_KEYS))
         if not all(isinstance(p.get(k), (int, float)) for p in (v.get("session_prices") or {}).values() for k in ("in", "cached", "out")):
             errs.append(w + "session_prices needs the numbers in, cached and out for every model")
+        ses = v.get("session")
+        if ses is not None:
+            argv = ses.get("resume") if isinstance(ses, dict) and isinstance(ses.get("resume"), list) else []
+            if not isinstance(ses, dict) or not ses.get("field") or not all(any(x in str(c) for c in argv) for x in ("{session}", "{prompt}")) \
+                    or not isinstance(ses.get("running", []), list) or not set(ses.get("running", [])) <= {"usd", "tokens"}:
+                errs.append(w + "session needs field, resume with {session} and {prompt}, and running from usd, tokens")
+            cmd = cmd + argv
         words = cfg["policy"].get("blocked_effort_words") or []
         texts = [str(c) for c in cmd] + [str(x) for e in eff.values() for x in e.values()]
         if v.get("delegate") is not None:
@@ -280,6 +288,11 @@ def validate(cfg):
                 errs.append(ws + "sections must map files listed in needs to section names")
             if "answers" in s and (type(s["answers"]) is not int or s["answers"] < 1 or "decisions.md" not in (s.get("needs") or [])):
                 errs.append(ws + "answers must be an integer >= 1, on a step that needs decisions.md")
+            rule = s.get("resume")
+            if rule is not None and not (isinstance(rule, dict) and "role" in s and set(rule) <= {"max", "new_levels"}
+                                         and isinstance(rule.get("new_levels", []), list) and set(rule.get("new_levels", [])) <= set(levels)
+                                         and type(rule.get("max", 1)) is int and rule.get("max", 1) >= 1):
+                errs.append(ws + "resume takes max (an integer >= 1) and new_levels (levels of the workflow), on a role step")
             when = s.get("when") or {}
             errs += [ws + "when has unknown key: %s" % k for k in set(when) - WHEN_KEYS]
             for rx in when.get("diff_regex") or []:
@@ -401,7 +414,7 @@ def resolve_bin(vendor):
 
 
 def blocked_vendors(role, entries, lead):
-    """vendor -> reason it is blocked, from must_differ_from and the log of steps that ran ok."""
+    """vendor -> reason it is blocked, from must_differ_from and the log of steps that ran ok or left edits."""
     out = {}
     for d in as_list(role.get("must_differ_from")):
         if d == "lead":
@@ -409,9 +422,9 @@ def blocked_vendors(role, entries, lead):
                 raise KitError("role %s has must_differ_from: lead, --lead is required" % role["name"])
             out[lead] = "lead"
         else:
-            for e in entries:
-                if e.get("role") == d and e.get("status") == "ok":
-                    out[e["vendor"]] = d
+            for e in entries:  # a worker that stopped part way is an author too when its edits stayed
+                if e.get("role") == d and (e.get("status") == "ok" or e.get("left_edits")):
+                    out[e.get("worker_vendor") or e["vendor"]] = d
     return out
 
 
@@ -437,16 +450,102 @@ def candidates(cfg, role_name, entries, lead, override=None, check_bin=True, sam
     return out
 
 
-def build_cmd(vendor, binpath, access, effort, workdir, prompt):
-    values = dict(vendor["effort"][effort], bin=binpath, workdir=str(workdir), prompt=prompt)
+def build_cmd(vendor, binpath, access, effort, workdir, prompt, session=None):
+    """session: the id of the worker session to go on with, instead of starting a new one."""
+    values = dict(vendor["effort"][effort], bin=binpath, workdir=str(workdir), prompt=prompt, session=session)
     acc = vendor["access"].get(access, vendor["access"].get("*"))
     cmd = []
-    for part in vendor["cmd"]:
+    for part in vendor["session"]["resume"] if session else vendor["cmd"]:
         if part == "{access}":
             cmd += acc
         else:
             cmd.append(part.format(**values))
     return cmd
+
+
+# ---------- resume: a worker that gets feedback goes on in its own session ----------
+
+def step_runs(log, sid):
+    return [e for e in log if e.get("step") == sid]
+
+
+def failed_since(log, sid):
+    """The failed attempts of a step after its last entry that did not fail, oldest first."""
+    out = []
+    for e in reversed(step_runs(log, sid)):
+        if e.get("status") != "fail":
+            break
+        out.insert(0, e)
+    return out
+
+
+def resumable(cfg, step, level, effort, log, vendors, via):
+    """The log entry whose worker does the next round, or None: start a new worker."""
+    rule, runs = step.get("resume"), step_runs(log, step["id"])
+    if rule is None or level in (rule.get("new_levels") or []) or not runs:
+        return None
+    last = runs[-1]
+    if last.get("status") != "ok" or not last.get("worker_session") or last.get("via") != via or last.get("vendor") not in vendors:
+        return None
+    if not cfg["vendors"][last["vendor"]].get("session") or via and last.get("effort") != effort:  # a thread keeps the effort it started with
+        return None
+    rounds = 0
+    for e in reversed(runs):
+        if not e.get("resumed"):
+            break
+        rounds += 1
+    return None if rounds >= rule.get("max", rounds + 1) else last
+
+
+def next_round_prompt(role, workdir, out, context):
+    """What a resumed worker gets: its session already holds the role, the spec and the files it read."""
+    verdict = " Check every open finding against the files as they are now, do not defend your earlier view, and end with the VERDICT line." if role.get("verdict") else ""
+    return ("## Next round\n\nYou did the earlier round of this task in this session. All rules of your first instructions still apply (what you may edit, "
+            "no SSH, no production, no commits, honesty, output contract). Files may have changed since: read what you rely on again.%s\n\n"
+            "Working directory: %s\nOutput file: %s\nReplace its old content with the result of this round.\n\n%s\n" % (verdict, workdir, out, context))
+
+
+def unfinished_edits(root, task, head, log, sid):
+    """Files that failed attempts of this step changed, created or deleted, and that are not back to what they were before."""
+    was = {}
+    for e in failed_since(log, sid):
+        was = {**(e.get("left_from") or {}), **was}  # the state before the first of them counts
+    now = changes(root, task, head or EMPTY_TREE) if was and root else {}
+    return sorted(n for n in was if now.get(n, "same") != was[n]) if root else []
+
+
+def first_brief(task, log, sid, context):
+    """The context the first worker of this step got, for a new worker in a later round, or ''."""
+    name = next((e["brief"] for e in step_runs(log, sid) if e.get("brief")), None)
+    p = state_dir(task) / name if name else None
+    text = p.read_text(encoding="utf-8") if p and p.is_file() else ""
+    return "" if text.strip() == context.strip() else text
+
+
+def unfinished_note(root, names):
+    return ("\n## Unfinished work\n\nAn earlier worker stopped part way. Its edits are still in the working directory:\n%s\n"
+            "Check them against your instructions first. Keep what is right, fix the rest, then finish the task.\n" % "\n".join("- " + n + ("" if os.path.lexists(root / n) else " (deleted)") for n in names)) if names else ""
+
+
+def own_usage(usage, before, running):
+    """(usage of this run only, totals as reported). running: the figures that count over the whole session; before: the entry of the round before it."""
+    totals = {"tokens": usage.get("tokens"), "usd": usage.get("usd")}
+    if not before:
+        return usage, totals
+    usage, old = dict(usage), before.get("totals") or {}
+    if "tokens" in running and usage.get("tokens"):
+        now, was = usage["tokens"], old.get("tokens")
+        if not was:
+            usage["tokens"] = None  # the share of this run is unknown
+        else:  # a figure below the earlier total started again from zero
+            usage["tokens"] = {k: now[k] - was[k] if now[k] >= was[k] else now[k] for k in TOKEN_KEYS}
+    if "usd" in running and usage.get("usd") is not None:
+        was = old.get("usd")
+        usd = None if was is None else round(usage["usd"] - was, 6) if usage["usd"] >= was else usage["usd"]
+        usage["usd"] = usd
+        if usage.get("cost_usd") is not None:
+            usage["cost_usd"] = usd
+    return usage, totals
 
 
 # ---------- delegate: the lead's app runs the worker (EK Code's delegate_task) ----------
@@ -466,6 +565,12 @@ def delegate_call(step, role, target, prompt_file, workdir, call_id):
             "mode": "async", "clientRequestId": call_id, "target": target,
             "task": "Read your full instructions from %s and follow them exactly.\nYou start in another folder: work only in %s, cd there first and use "
                     "absolute paths. Do the work yourself, start no other agents, make no commits. %s" % (prompt_file, workdir, worker_usage.mark(call_id))}
+
+
+def continue_call(thread, prompt_file, call_id):
+    return {"threadId": thread, "clientRequestId": call_id,
+            "message": "Next round of the same task. Read %s and follow it. Do the work yourself, start no other agents, make no commits. %s"
+                       % (prompt_file, worker_usage.mark(call_id))}
 
 
 def delegated_path(task, step):
@@ -618,12 +723,13 @@ def read_lock(task):
     return read_json(lock_path(task)) if lock_path(task).is_file() else {}
 
 
-def lock_tests(cfg, root, task):
-    """Remember every test file not locked yet. Unchanged files point to the commit that holds them; others keep their text."""
+def lock_tests(cfg, root, task, skip=()):
+    """Remember every test file not locked yet. Unchanged files point to the commit that holds them; others keep their text.
+    skip: tests an earlier worker left unfinished, the next one may still correct them."""
     lock, head = read_lock(task), head_of(root)
     dirty = changes(root, task, head or EMPTY_TREE)
     for n in git_names(root, task, "ls-files", "-z") + new_files(root, task):
-        if n in lock or not is_test(n, cfg) or not (root / n).is_file():
+        if n in lock or n in skip or not is_test(n, cfg) or not (root / n).is_file():
             continue
         lock[n] = {"sha": file_sha(root / n)}
         if n in dirty:
@@ -1232,17 +1338,12 @@ def _dig(obj, dotted):
     return obj
 
 
-def read_usage(vendor, path):
-    """Tokens and cost of one CLI call, read from its saved stdout (one JSON object, or JSON lines: the last one with usage).
-
-    tokens: new = input not served from cache, cached = input read from cache, out = output including reasoning.
-    usd: the CLI's own figure, else computed from price_per_mtok (list price). Unknown stays None, never 0."""
-    none = {"cost_usd": None, "tokens": None, "usd": None}
-    fields = vendor.get("usage_fields") or {}
+def json_objects(path):
+    """The JSON objects in a CLI's saved stdout: the whole text, or one per line, the last line first."""
     try:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return none
+        return []
     objs = []
     for chunk in [text] + text.splitlines()[::-1]:
         try:
@@ -1251,6 +1352,21 @@ def read_usage(vendor, path):
             continue
         if isinstance(o, dict):
             objs.append(o)
+    return objs
+
+
+def read_session(vendor, path):
+    """The session id the CLI printed, or None."""
+    field = (vendor.get("session") or {}).get("field")
+    return next((o[field] for o in json_objects(path) if isinstance(o.get(field), str) and o[field]), None) if field else None
+
+
+def read_usage(vendor, path):
+    """Tokens and cost of one CLI call, read from its saved stdout (one JSON object, or JSON lines: the last one with usage).
+
+    tokens: new = input not served from cache, cached = input read from cache, out = output including reasoning.
+    usd: the CLI's own figure, else computed from price_per_mtok (list price). Unknown stays None, never 0."""
+    fields, objs = vendor.get("usage_fields") or {}, json_objects(path)
     cost = next((o[vendor["cost_json_field"]] for o in objs if o.get(vendor.get("cost_json_field")) is not None), None)
     tokens = None
     for o in objs if fields else []:
@@ -1262,10 +1378,23 @@ def read_usage(vendor, path):
         if set(vals) == set(TOKEN_KEYS):
             tokens = vals
             break
-    price, usd = vendor.get("price_per_mtok"), cost
-    if usd is None and tokens and price:
-        usd = round(sum(tokens[k] * price[k] for k in TOKEN_KEYS) / 1e6, 4)
-    return {"cost_usd": cost, "tokens": tokens, "usd": usd}
+    return {"cost_usd": cost, "tokens": tokens, "usd": list_price(vendor, tokens) if cost is None else cost}
+
+
+def list_price(vendor, tokens):
+    price = vendor.get("price_per_mtok")
+    return round(sum(tokens[k] * price[k] for k in TOKEN_KEYS) / 1e6, 4) if tokens and price else None
+
+
+def run_usage(vendor, path, before):
+    """The log fields for one CLI call. before: the entry of the round it resumed, or None."""
+    running = (vendor.get("session") or {}).get("running") or []
+    usage = read_usage(vendor, path)
+    priced = usage["cost_usd"] is None  # by list_price from the tokens, not a figure of the CLI
+    usage, totals = own_usage(usage, before, [k for k in running if k != "usd" or not priced])
+    if before and priced:
+        usage["usd"] = list_price(vendor, usage["tokens"])
+    return dict(usage, totals=totals, worker_session=read_session(vendor, path) or (before or {}).get("worker_session"))
 
 
 # ---------- scoring (shared across machines via git) ----------
@@ -1870,12 +1999,15 @@ def after_run(cfg, role, root, task, head, before, tracked, out, strict, ok, a):
         return gate, stop
     now = changes(root, task, head or EMPTY_TREE)
     touched = sorted(n for n in set(before) | set(now) if before.get(n, "same") != now.get(n, "same"))
+    if not ok and touched and role["access"] != "read-only":
+        gate["left_edits"], gate["left_from"] = touched, {n: before.get(n, "same") for n in touched}
     if head_of(root) != head:
         touched.append("HEAD (a commit was made)")
     if role["access"] == "write-tests":
         tracked = tracked | set(git_names(root, task, "ls-files", "-z"))
         judge = role.get("verdict")  # a judge adds tests of its own; it may not touch the ones it judges, nor code not committed yet
-        old_tests = [n for n in touched if (n in tracked or n in before) and is_test(n, cfg) and not only_registers(root, n, head, tracked)]
+        half = {n for e in failed_since(read_log(task), a.step or a.role) for n, was in (e.get("left_from") or {}).items() if was == "same"} - tracked  # new files of a worker that stopped
+        old_tests = [n for n in touched if (n in tracked or n in before) and n not in half and is_test(n, cfg) and not only_registers(root, n, head, tracked)]
         touched = [n for n in touched if n.startswith("HEAD ") or ((judge or n in tracked) and not is_test(n, cfg))]
         if judge:
             bad = ([] if a.role else lock_problems(root, task)) or ["%s was changed" % n for n in old_tests]
@@ -2347,14 +2479,17 @@ def cmd_run(a, cfg):
         if hits:
             raise KitError("context reveals a vendor/model name (%s): role %s must be independent, remove the names for unbiased review"
                            % (", ".join(hits), step["role"]))
-    full = "%s%s\n\n## Task\n\nWorking directory: %s\nOutput file: %s\n\n%s\n" % (
-        role["body"].rstrip(), stack_notes, workdir, out, context)
+    old = first_brief(task, read_log(task), step["id"], context) if step.get("resume") is not None else ""
+    full = "%s%s\n\n## Task\n\nWorking directory: %s\nOutput file: %s\n\n%s\n" % (role["body"].rstrip(), stack_notes, workdir, out, context)
+    if old:
+        full += "\n## Brief of the first round\n\nWhere it differs from the brief above, the one above is newer.\n\n%s\n" % old
     pointer = "Read your full instructions from %s and follow them exactly." % prompt_file
     same_ok = bool(cfg["policy"].get("same_vendor_fallback"))
-    blocked = blocked_vendors(role, read_log(task), a.lead)
-    vendors = candidates(cfg, step["role"], read_log(task), a.lead, a.vendor, same_ok=same_ok)
+    log = read_log(task)
+    blocked = blocked_vendors(role, log, a.lead)
+    vendors = candidates(cfg, step["role"], log, a.lead, a.vendor, same_ok=same_ok)
     tries = cfg["policy"]["max_failures_per_step"]
-    plan = [vendors[min(i, len(vendors) - 1)] for i in range(tries)]
+    earlier = None if a.new else resumable(cfg, step, a.level, effort, log, [v for v in vendors if v not in blocked], "delegate" if a.delegate else None)
 
     last = next((e for e in reversed(read_log(task)) if e.get("step") == step["id"]), {})
     counted = last.get("status") == "fail" and (last.get("via") == "delegate" or last.get("after_delegate"))
@@ -2365,28 +2500,35 @@ def cmd_run(a, cfg):
                   % (step["id"], tries))
             return EXIT_ASK
         first = 1
+    # who was asked already comes first: the vendor of the round to go on with, or the ones that failed in earlier calls of this step
+    asked = [earlier["vendor"]] if earlier else [e["vendor"] for e in failed_since(log, step["id"])[1 - first:]] if first > 1 else []
+    order = asked + [v for v in vendors if v not in asked]
+    plan = [order[i] if i < len(order) else vendors[-1] for i in range(tries)]
     if first > 1 and not a.delegate:
         base["after_delegate"] = True
     if a.delegate:
         target = delegate_target(plan[first - 1], cfg["vendors"][plan[first - 1]], effort)
         if a.dry_run:
-            print("attempt %d: %s" % (first, json.dumps(target)))
+            print("attempt %d: %s" % (first, "resume thread " + earlier["worker_session"] if earlier else json.dumps(target)))
             return 0
 
     if a.dry_run:
         for i, v in list(enumerate(plan, 1))[first - 1:]:
-            cmd = build_cmd(cfg["vendors"][v], resolve_bin(cfg["vendors"][v]), role["access"], effort, workdir, pointer)
+            cmd = build_cmd(cfg["vendors"][v], resolve_bin(cfg["vendors"][v]), role["access"], effort, workdir, pointer,
+                            earlier["worker_session"] if earlier and i == 1 else None)
             print("attempt %d: vendor=%s effort=%s access=%s\n  %s" % (i, v, effort, role["access"], subprocess.list2cmdline(cmd)))
         print("stack: %s; prompt (%d chars) would be written to %s; output %s" % (",".join(stack) or "-", len(full), prompt_file, out))
         return 0
 
     task.mkdir(parents=True, exist_ok=True)
-    prompt_file.write_text(full, encoding="utf-8")
     timeout = cfg["policy"]["timeout_minutes"] * 60
+    if not earlier and context.strip() and step.get("resume") is not None and not any(e.get("brief") for e in step_runs(log, step["id"])):
+        base["brief"] = "brief.%s.md" % call_id[:8]
+        (state_dir(task) / base["brief"]).write_text(context, encoding="utf-8")
     root = git_root(workdir)
     strict = not a.role and has_test_writer(cfg, wf, a.level)
     if root and not a.role and role["access"] == "write-code":
-        lock_tests(cfg, root, task)
+        lock_tests(cfg, root, task, unfinished_edits(root, task, head_of(root), log, step["id"]))
     head = head_of(root) if root else None
     before = changes(root, task, head or EMPTY_TREE) if root else {}
     tracked = set(git_names(root, task, "ls-files", "-z")) if root and role["access"] == "write-tests" else set()
@@ -2399,6 +2541,14 @@ def cmd_run(a, cfg):
         else:
             reason = "fallback: %s" % ", ".join(x for x in role["vendors"] if x not in vendors) if i == 1 else "fallback after failure"
         diversity = "same-vendor" if v in blocked else "diverse"
+        session = earlier["worker_session"] if earlier and i == 1 else None
+        base["resumed"] = bool(session)
+        if session:
+            reason = a.reason or "resume"
+            text = next_round_prompt(role, workdir, out, context)
+        else:
+            text = full + (unfinished_note(root, unfinished_edits(root, task, head, read_log(task), step["id"])) if role["access"] != "read-only" else "")
+        prompt_file.write_text(text, encoding="utf-8")
         if diversity == "same-vendor":
             reason = "same-vendor fallback (clean context, no other usable vendor; same as %s)" % blocked[v]
         if a.delegate:
@@ -2407,6 +2557,7 @@ def cmd_run(a, cfg):
             saved = json.dumps(dict(
                 vendor=v, attempt=i, tries=tries, start=time.time(), call=call_id, model=target["model"], old=file_mark(out), role=step["role"], single=bool(a.role), workdir=str(workdir), git_base=a.base,
                 head=head, before=before, tracked=sorted(tracked), out=str(out), strict=strict,
+                earlier=earlier and {k: earlier.get(k) for k in ("worker_session", "totals")},
                 entry=dict(base, vendor=v, reason=reason, diversity=diversity, effort=effort, attempt=i)))
             try:
                 with open(p, "x", encoding="utf-8") as fh:  # two calls at the same moment: one of them wins
@@ -2414,10 +2565,14 @@ def cmd_run(a, cfg):
             except FileExistsError:
                 prompt_file.unlink()
                 raise KitError("step %s was delegated by another call just now" % step["id"])
-            print("DELEGATE: " + json.dumps(delegate_call(step, role, target, prompt_file, workdir, call_id), ensure_ascii=False))
-            print("NEXT: pass this to delegate_task as it is. When the worker has ended: kit.py finish --task-dir %s --step %s --ref <task id>" % (task, step["id"]))
+            if session:
+                print("CONTINUE: " + json.dumps(continue_call(session, prompt_file, call_id), ensure_ascii=False))
+            else:
+                print("DELEGATE: " + json.dumps(delegate_call(step, role, target, prompt_file, workdir, call_id), ensure_ascii=False))
+            print("NEXT: pass this to %s as it is. When the worker has ended: kit.py finish --task-dir %s --step %s --ref <task id> --thread <child thread id>"
+                  % ("ek_thread_send" if session else "delegate_task", task, step["id"]))
             return EXIT_DELEGATE
-        cmd = build_cmd(vcfg, resolve_bin(vcfg), role["access"], effort, workdir, pointer)
+        cmd = build_cmd(vcfg, resolve_bin(vcfg), role["access"], effort, workdir, pointer, session)
         stdout_p = state_dir(task) / ("%s.%d.%s.log" % (step["id"], i, v))
         start = time.time()
         try:
@@ -2433,7 +2588,7 @@ def cmd_run(a, cfg):
         status = "ok" if ok else "fail"
         gate, blocked_by = after_run(cfg, role, root, task, head, before, tracked, out, strict, ok, a)
         append_log(task, status=status, vendor=v, reason=reason, diversity=diversity, effort=effort, attempt=i, seconds=secs,
-                   exit=rc, output=str(out) if ok else None, **dict(base, **dict(read_usage(vcfg, stdout_p), **gate)))
+                   exit=rc, output=str(out) if ok else None, **dict(base, **dict(run_usage(vcfg, stdout_p, earlier if session else None), **gate)))
         print("%s: step=%s vendor=%s attempt=%d %ss exit=%s%s" % (status.upper(), step["id"], v, i, secs, rc,
                                                              " output=%s" % out if ok else " log=%s" % stdout_p))
         if ok:
@@ -2444,6 +2599,8 @@ def cmd_run(a, cfg):
         if blocked_by:  # a failed worker left edits behind: do not let the next one start from them
             print("BLOCKED: " + "; ".join(blocked_by))
             return EXIT_BLOCKED
+        if root:
+            before = changes(root, task, head or EMPTY_TREE)  # the next attempt answers for its own edits only
     print("FAIL: step %s failed %d times. Stop and tell the user." % (step["id"], tries))
     return EXIT_FAIL
 
@@ -2463,7 +2620,7 @@ def cmd_finish(a, cfg):
     wrong = worker and worker["vendor"] != d["vendor"]
     fresh = out.is_file() and file_mark(out) != d["old"] and out.stat().st_mtime >= d["start"] - 2
     ok = not a.failed and not wrong and fresh
-    run = argparse.Namespace(role=d["single"], base=d["git_base"])
+    run = argparse.Namespace(role=d["single"], base=d["git_base"], step=a.step)
     gate, blocked_by = after_run(cfg, role, root, task, d["head"], d["before"], set(d["tracked"]), out, d["strict"], ok, run)
     if wrong:
         blocked_by.append("%s did the work, the engine asked for %s. Pass the printed call on as it is" % (worker["vendor"], d["vendor"]))
@@ -2472,7 +2629,9 @@ def cmd_finish(a, cfg):
     did = cfg["vendors"][worker["vendor"]] if worker else {}
     if worker and not did.get("session_prices") and not priced_model(worker["vendor"], did, worker["model"]):
         worker["usd"] = None
-    gate.update({k: (worker or {}).get(k) for k in ("tokens", "usd")}, worker_model=(worker or {}).get("model"), seen=bool(worker))
+    # the transcript holds every round of the thread
+    usage, totals = own_usage({k: (worker or {}).get(k) for k in ("tokens", "usd")}, d.get("earlier"), ("tokens", "usd"))
+    gate.update(usage, totals=totals, worker_session=a.thread, worker_model=(worker or {}).get("model"), seen=bool(worker))
     if wrong:
         gate["worker_vendor"] = worker["vendor"]
     append_log(task, status="ok" if ok else "fail", via="delegate", ref=a.ref, seconds=secs, exit=why, output=str(out) if ok else None,
@@ -2592,7 +2751,7 @@ def cmd_report(a, cfg):
         if not fail:
             done[step] = n
         name = "%s %d" % (t["steps"].get(step) or step.replace("_", " ").capitalize(), n)
-        runs.append(dict(own=own, name=name + (" (%s)" % t["failed"] if fail else ""), n=n, fail=fail, vendor=e.get("worker_vendor") or e["vendor"],
+        runs.append(dict(own=own, name=name + (" (%s)" % t["failed"] if fail else "") + (" (resumed)" if e.get("resumed") else ""), n=n, fail=fail, vendor=e.get("worker_vendor") or e["vendor"],
                          tokens=e.get("tokens") or {}, secs=e.get("seconds") or 0,
                          usd=e["usd"] if e.get("usd") is not None else e.get("cost_usd")))
     lead = any(r["own"] and r["tokens"] for r in runs) or rest
@@ -2670,9 +2829,11 @@ def main(argv=None):
     p.add_argument("step", nargs="?")
     p.add_argument("--approved", action="store_true")
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--new", action="store_true", help="start a new worker even when the last one could go on in its session")
     p.add_argument("--delegate", action="store_true", help="print a call for the lead's delegate tool instead of starting the CLI")
     p = command("finish", (), (), ("--task-dir", "--step"), (), help="check and record a worker started through 'run --delegate'")
     p.add_argument("--ref", help="task id the delegate tool returned")
+    p.add_argument("--thread", help="child thread id the delegate tool returned: lets the next round go on in it")
     p.add_argument("--failed", help="the worker did not finish: why")
     p = command("log", (), (), ("--task-dir", "--workflow", "--step", "--reason"), ("--level", "--vendor", "--lead", "--workdir", "--base"))
     p.add_argument("--status", choices=("ok", "skip"), default="ok")

@@ -15,7 +15,7 @@ A new team only when the gate differs from all of these. End-user support (print
 
 ## Step and workflow fields
 
-`levels`, `always_levels`, `when` (which sizes and diffs), `needs` and `sections` (files a lead step must leave, and headings that must be filled), `answers` (answered questions `decisions.md` must hold), `check` (`red`, `lint`, `green`, `verify`, `mutation`), `fresh` (the review must match the final files); on the workflow: `rework`, `floor`, `auto_merge`, `test_reasons`.
+`levels`, `always_levels`, `when` (which sizes and diffs), `needs` and `sections` (files a lead step must leave, and headings that must be filled), `answers` (answered questions `decisions.md` must hold), `check` (`red`, `lint`, `green`, `verify`, `mutation`), `fresh` (the review must match the final files), `resume` (a repeated run goes on in the last worker's session: `max` rounds per session, `new_levels` that always start new; needs `session` in `vendors.json`); on the workflow: `rework`, `floor`, `auto_merge`, `test_reasons`.
 
 ## What lives where (to extend, edit only that file)
 

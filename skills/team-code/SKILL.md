@@ -30,7 +30,7 @@ Started without being asked: say so in one line (size and why). If it turns out 
 
 ## Rework
 
-A round costs as much as the first one. Wait for tests, review and security, then fix everything at once (XS to M: one round, L and XL: two): blocker and major findings only, minor ones go in the report. The coder adds a regression test per finding. The second review and `test_breaker` get the findings and the new diff, not the whole change. Same kind of finding a second time: propose a lint rule; the user decides. **Limit reached (exit 11):** [docs/cases.md](docs/cases.md).
+`run` goes on in the session of the worker that did the step before: give it only the findings and the new diff, it still knows the spec and the files. A new one starts by itself after two resumed coder rounds, for reviews at XL, and after a failure or a change of vendor; `--new` forces it. A new one also gets the brief of the first round. Wait for tests, review and security, then fix everything at once (XS to M: one round, L and XL: two): blocker and major findings only, minor ones go in the report. The coder adds a regression test per finding. The second review and `test_breaker` get the findings and the new diff, not the whole change. Same kind of finding a second time: propose a lint rule; the user decides. **Limit reached (exit 11):** [docs/cases.md](docs/cases.md).
 
 ## Finish
 
