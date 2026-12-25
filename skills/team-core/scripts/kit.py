@@ -11,6 +11,8 @@
                 [--base REF] [--vendor X --reason "..."] [--stack X[,Y]|none] [--approved] [--dry-run]
   (stack: auto-detected via stacks/<x>.json 'detect' in the workdir; notes in stacks/<x>.md are appended to the prompt)
   python kit.py run --role security_reviewer --effort high --workdir W --task-dir T --context C --lead claude
+  python kit.py run ... --delegate   (prints a call for the lead's own delegate tool instead of starting a CLI; then:)
+  python kit.py finish --task-dir T --step review --ref <task id>   |   --failed "why"   (the checks and the log entry of that run)
   python kit.py log --task-dir T --workflow code --step code --vendor claude --lead claude
                 [--status ok|skip] --reason "..."
   python kit.py check code green --level M --workdir W --task-dir T --base REF --cmd "<test command>"   (red|green, run by the engine)
@@ -37,7 +39,8 @@ Environment:
   TEAM_CORE_STATE    per-task log/state root (default: ~/.team-core/state; legacy AI_SETUP_STATE also read)
 
 Exit: 0 ok | 1 step failed after the allowed attempts | 2 config/argument error | 10 skipped (condition not met) | 11 needs user approval |
-12 a gate failed or is missing (FAIL verdict, wrong red/green, locked test changed, read-only role edited files, questions not answered).
+12 a gate failed or is missing (FAIL verdict, wrong red/green, locked test changed, read-only role edited files, questions not answered) |
+13 pass the printed call to the delegate tool, then 'finish'.
 Standard library only (Python 3.8+).
 """
 import argparse
@@ -65,13 +68,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mutation  # noqa: E402
 import session_usage  # noqa: E402
 import static_checks  # noqa: E402
+import worker_usage  # noqa: E402
 
 KIT = Path(__file__).resolve().parent.parent
 ACCESS = ("read-only", "write-tests", "write-code")
 EFFORTS = ("low", "medium", "high")
 WHEN_KEYS = {"paths", "diff_regex", "ask_user"}
 TOKEN_KEYS = ("new", "cached", "out")
-EXIT_FAIL, EXIT_USAGE, EXIT_SKIP, EXIT_ASK, EXIT_BLOCKED = 1, 2, 10, 11, 12
+EXIT_FAIL, EXIT_USAGE, EXIT_SKIP, EXIT_ASK, EXIT_BLOCKED, EXIT_DELEGATE = 1, 2, 10, 11, 12, 13
 CHECKS = ("red", "lint", "green", "verify", "mutation")
 VERIFY_SCRIPTS = ("scripts/verify.py", "verify.py", "scripts/verify.sh", "verify.sh")
 MAX_MUTANTS = 10
@@ -227,7 +231,18 @@ def validate(cfg):
             errs.append(w + "session_prices needs the numbers in, cached and out for every model")
         words = cfg["policy"].get("blocked_effort_words") or []
         texts = [str(c) for c in cmd] + [str(x) for e in eff.values() for x in e.values()]
-        errs += [w + "effort above the cap in policy.json: %r" % t for t in texts
+        if v.get("delegate") is not None:
+            try:
+                for e in set(EFFORTS) & set(eff):
+                    target = delegate_target(name, v, e)
+                    texts += [target["model"]] + [str(x) for x in target["options"].values()]
+            except (KitError, KeyError, AttributeError, TypeError, ValueError, IndexError):
+                errs.append(w + "delegate needs driverKind, model and options; their {vars} come from every effort level")
+        where = v.get("transcripts")
+        if where is not None and not (isinstance(where, dict) and isinstance(where.get("format"), str) and where["format"] in worker_usage.READERS and isinstance(where.get("paths"), list)
+                                      and where["paths"] and all(isinstance(x, str) for x in where["paths"])):
+            errs.append(w + "transcripts needs a format (%s) and a list of paths" % ", ".join(sorted(worker_usage.READERS)))
+        errs += [w + "effort above the cap in policy.json: %r" % t for t in dict.fromkeys(texts)
                  if {x.lower() for x in words} & set(re.findall(r"[a-z]+", t.lower()))]
     pol = cfg["policy"]
     for k in ("max_failures_per_step", "timeout_minutes"):
@@ -432,6 +447,70 @@ def build_cmd(vendor, binpath, access, effort, workdir, prompt):
         else:
             cmd.append(part.format(**values))
     return cmd
+
+
+# ---------- delegate: the lead's app runs the worker (EK Code's delegate_task) ----------
+
+def delegate_target(name, vendor, effort):
+    """Which provider, model and effort the lead asks its delegate tool for: the same as the CLI call would use."""
+    d = vendor.get("delegate")
+    if not d:
+        raise KitError("vendor %s has no 'delegate' entry in vendors.json: rerun without --delegate" % name)
+    values = vendor["effort"][effort]
+    return {"driverKind": d["driverKind"], "model": d["model"].format(**values), "options": {k: v.format(**values) for k, v in d["options"].items()}}
+
+
+def delegate_call(step, role, target, prompt_file, workdir, call_id):
+    kinds = {"write-code": "implementation", "write-tests": "test"}
+    return {"title": "%s (%s)" % (step["id"], role["name"]), "role": kinds.get(role["access"], "review" if role.get("verdict") else "general"),
+            "mode": "async", "clientRequestId": call_id, "target": target,
+            "task": "Read your full instructions from %s and follow them exactly.\nYou start in another folder: work only in %s, cd there first and use "
+                    "absolute paths. Do the work yourself, start no other agents, make no commits. %s" % (prompt_file, workdir, worker_usage.mark(call_id))}
+
+
+def delegated_path(task, step):
+    return state_dir(task) / "delegated" / (step + ".json")
+
+
+def read_delegated(task, step):
+    """What 'run --delegate' saved for a worker that has not been finished yet, or None."""
+    p = delegated_path(task, step)
+    return read_json(p) if p.is_file() else None
+
+
+def file_mark(path):
+    """Changes whenever the file is written: a result from an earlier attempt must not pass for a new one."""
+    return [path.stat().st_mtime_ns, path.stat().st_size] if path.is_file() else None
+
+
+def still_delegated(task):
+    return sorted(p.stem for p in delegated_path(task, "x").parent.glob("*.json"))
+
+
+def priced_model(name, vendor, model):
+    """price_per_mtok belongs to the models in vendors.json: another one has no known price."""
+    return bool(vendor.get("delegate")) and any(str(model).startswith(delegate_target(name, vendor, e)["model"]) for e in vendor["effort"])
+
+
+def busy_in_worktree(task, workdir=None):
+    """Steps still delegated for this task, or for another task folder on the same worktree (whatever folder in it they were given)."""
+    def top(p):
+        return (git_root(p) or Path(p)).resolve()
+    out = still_delegated(task)
+    mine = {top(p) for p in (workdir, read_start(task).get("workdir")) if p}
+    for p in state_dir(task).parent.glob("*/delegated/*.json") if mine else []:
+        if p.parent != delegated_path(task, "x").parent and top(read_json(p)["workdir"]) in mine:
+            out.append("%s (task %s)" % (p.stem, (p.parent.parent / "task_dir.txt").read_text(encoding="utf-8").strip()))
+    return out
+
+
+def must_wait(cfg, role_name, task):
+    """Why this role cannot be chosen or logged yet: a role it must differ from, or the other way round, is still at work."""
+    for other in still_delegated(task):
+        busy = read_delegated(task, other)["role"]
+        if busy in as_list(cfg["roles"][role_name].get("must_differ_from")) or role_name in as_list(cfg["roles"][busy].get("must_differ_from")):
+            return "step %s is still delegated, and %s must differ from it: finish it first" % (other, role_name)
+    return None
 
 
 # ---------- condition ----------
@@ -1760,6 +1839,8 @@ def cmd_plan(a, cfg):
                                                        "\n     leaderboard suggests: " + hint if hint else "",
                                                        "\n     condition: " + cond if cond else ""))
     print("Note: the actual vendor also depends on must_differ_from against the task log.")
+    if os.environ.get("EKCODE_THREAD_ID"):
+        print("Note: this session runs in EK Code. With a delegate_task tool, add --delegate to every 'run', so the user sees each worker (docs/delegate.md).")
     return 0
 
 
@@ -2152,6 +2233,8 @@ def cmd_ready(a, cfg):
             continue
         if last.get("touched"):
             blocked.append("%s: changed files it may not touch" % sid)
+        if last.get("via") == "delegate" and not last.get("seen"):
+            person.append("%s: no transcript shows which AI did the delegated work" % sid)
         if last.get("diversity") == "same-vendor":
             person.append("%s ran on the same vendor as the work it checks" % sid)
         if cfg["roles"][step["role"]].get("verdict"):
@@ -2208,6 +2291,9 @@ def cmd_run(a, cfg):
         print("SKIP: step %s is not part of level %s" % (step["id"], a.level))
         return EXIT_SKIP
     if not a.dry_run:
+        if read_delegated(task, step["id"]):
+            print("BLOCKED: step %s is still delegated. Wait for the worker, or stop it, then 'kit.py finish --step %s'" % (step["id"], step["id"]))
+            return EXIT_BLOCKED
         repair(git_root(workdir))
     always = a.level in (step.get("always_levels") or [])
     cond = "run" if always else condition(step, workdir, a.base, a.approved)
@@ -2246,9 +2332,15 @@ def cmd_run(a, cfg):
         need = below_floor(cfg, wf, a.level, stack, workdir, a.base)
         if need:
             print("NOTE: the diff touches things that need level %s: at least %s. Move up and run the steps that size adds." % (need, need))
+    wait = must_wait(cfg, step["role"], task)
+    if wait:
+        print("BLOCKED: " + wait)
+        return EXIT_BLOCKED
     effort = wf["effort"][a.level]
     out = task / step["output"]
-    prompt_file = task / ("%s.prompt.md" % step["id"])
+    call_id = uuid.uuid4().hex
+    # a delegated worker reads its prompt later: its own file, so that no other call can change it in between
+    prompt_file = task / ("%s.%sprompt.md" % (step["id"], call_id[:8] + "." if a.delegate else ""))
     context = Path(a.context).read_text(encoding="utf-8") if a.context else ""
     if as_list(role.get("must_differ_from")):
         hits = blind_hits(cfg, context)
@@ -2264,8 +2356,25 @@ def cmd_run(a, cfg):
     tries = cfg["policy"]["max_failures_per_step"]
     plan = [vendors[min(i, len(vendors) - 1)] for i in range(tries)]
 
+    last = next((e for e in reversed(read_log(task)) if e.get("step") == step["id"]), {})
+    counted = last.get("status") == "fail" and (last.get("via") == "delegate" or last.get("after_delegate"))
+    first = last["attempt"] + 1 if counted else 1
+    if first > tries:  # a delegated attempt is one call: the count goes on over calls, with or without --delegate
+        if not a.approved:
+            print("ASK: step %s already failed %d times. Tell the user why, and ask before another try (if the user agrees, rerun with --approved)"
+                  % (step["id"], tries))
+            return EXIT_ASK
+        first = 1
+    if first > 1 and not a.delegate:
+        base["after_delegate"] = True
+    if a.delegate:
+        target = delegate_target(plan[first - 1], cfg["vendors"][plan[first - 1]], effort)
+        if a.dry_run:
+            print("attempt %d: %s" % (first, json.dumps(target)))
+            return 0
+
     if a.dry_run:
-        for i, v in enumerate(plan, 1):
+        for i, v in list(enumerate(plan, 1))[first - 1:]:
             cmd = build_cmd(cfg["vendors"][v], resolve_bin(cfg["vendors"][v]), role["access"], effort, workdir, pointer)
             print("attempt %d: vendor=%s effort=%s access=%s\n  %s" % (i, v, effort, role["access"], subprocess.list2cmdline(cmd)))
         print("stack: %s; prompt (%d chars) would be written to %s; output %s" % (",".join(stack) or "-", len(full), prompt_file, out))
@@ -2281,7 +2390,7 @@ def cmd_run(a, cfg):
     head = head_of(root) if root else None
     before = changes(root, task, head or EMPTY_TREE) if root else {}
     tracked = set(git_names(root, task, "ls-files", "-z")) if root and role["access"] == "write-tests" else set()
-    for i, v in enumerate(plan, 1):
+    for i, v in list(enumerate(plan, 1))[first - 1:]:
         vcfg = cfg["vendors"][v]
         if a.vendor:
             reason = a.reason
@@ -2292,6 +2401,22 @@ def cmd_run(a, cfg):
         diversity = "same-vendor" if v in blocked else "diverse"
         if diversity == "same-vendor":
             reason = "same-vendor fallback (clean context, no other usable vendor; same as %s)" % blocked[v]
+        if a.delegate:
+            p = delegated_path(task, step["id"])
+            p.parent.mkdir(exist_ok=True)
+            saved = json.dumps(dict(
+                vendor=v, attempt=i, tries=tries, start=time.time(), call=call_id, model=target["model"], old=file_mark(out), role=step["role"], single=bool(a.role), workdir=str(workdir), git_base=a.base,
+                head=head, before=before, tracked=sorted(tracked), out=str(out), strict=strict,
+                entry=dict(base, vendor=v, reason=reason, diversity=diversity, effort=effort, attempt=i)))
+            try:
+                with open(p, "x", encoding="utf-8") as fh:  # two calls at the same moment: one of them wins
+                    fh.write(saved)
+            except FileExistsError:
+                prompt_file.unlink()
+                raise KitError("step %s was delegated by another call just now" % step["id"])
+            print("DELEGATE: " + json.dumps(delegate_call(step, role, target, prompt_file, workdir, call_id), ensure_ascii=False))
+            print("NEXT: pass this to delegate_task as it is. When the worker has ended: kit.py finish --task-dir %s --step %s --ref <task id>" % (task, step["id"]))
+            return EXIT_DELEGATE
         cmd = build_cmd(vcfg, resolve_bin(vcfg), role["access"], effort, workdir, pointer)
         stdout_p = state_dir(task) / ("%s.%d.%s.log" % (step["id"], i, v))
         start = time.time()
@@ -2323,6 +2448,56 @@ def cmd_run(a, cfg):
     return EXIT_FAIL
 
 
+def cmd_finish(a, cfg):
+    """Second half of 'run --delegate': the checks and the log entry a CLI run gets."""
+    task = Path(a.task_dir).resolve()
+    d = read_delegated(task, a.step)
+    if not d:
+        raise KitError("step %s is not delegated: use 'kit.py run ... --delegate' first" % a.step)
+    if not (a.failed or a.ref or "").strip():
+        raise KitError("give --ref <task id of the worker>, or --failed \"why\"")
+    role, out, root = cfg["roles"][d["role"]], Path(d["out"]), git_root(Path(d["workdir"]))
+    if d["head"] and not root:
+        raise KitError("the worktree %s is gone" % d["workdir"])
+    worker = worker_usage.find(cfg["vendors"], d["call"], d["start"])
+    wrong = worker and worker["vendor"] != d["vendor"]
+    fresh = out.is_file() and file_mark(out) != d["old"] and out.stat().st_mtime >= d["start"] - 2
+    ok = not a.failed and not wrong and fresh
+    run = argparse.Namespace(role=d["single"], base=d["git_base"])
+    gate, blocked_by = after_run(cfg, role, root, task, d["head"], d["before"], set(d["tracked"]), out, d["strict"], ok, run)
+    if wrong:
+        blocked_by.append("%s did the work, the engine asked for %s. Pass the printed call on as it is" % (worker["vendor"], d["vendor"]))
+    secs, why = round(time.time() - d["start"]), a.failed or (0 if ok else "wrong vendor: %s" % worker["vendor"] if wrong else "no new result file")
+    other_model = worker and not str(worker["model"]).startswith(d["model"])
+    did = cfg["vendors"][worker["vendor"]] if worker else {}
+    if worker and not did.get("session_prices") and not priced_model(worker["vendor"], did, worker["model"]):
+        worker["usd"] = None
+    gate.update({k: (worker or {}).get(k) for k in ("tokens", "usd")}, worker_model=(worker or {}).get("model"), seen=bool(worker))
+    if wrong:
+        gate["worker_vendor"] = worker["vendor"]
+    append_log(task, status="ok" if ok else "fail", via="delegate", ref=a.ref, seconds=secs, exit=why, output=str(out) if ok else None,
+               **dict(d["entry"], **gate))
+    delegated_path(task, a.step).unlink()
+    print("%s: step=%s vendor=%s attempt=%d %ss%s" % ("OK" if ok else "FAIL", a.step, d["vendor"], d["attempt"], secs, "" if ok else " (%s)" % why))
+    if not worker and not a.failed:
+        print("NOTE: no transcript of this worker on this machine: no tokens in the report, and nothing shows which AI did the work")
+    elif other_model:
+        print("NOTE: the worker ran on %s, the engine asked for %s. Tell the user" % (worker["model"], d["model"]))
+    if ok:
+        print("RESULT: %s" % out)
+    for b in blocked_by:
+        print("BLOCKED: " + b)
+    if blocked_by:
+        return EXIT_BLOCKED
+    if ok:
+        return 0
+    if d["attempt"] < d["tries"]:
+        print("NEXT: rerun the same 'kit.py run', with --delegate for the next attempt, or without it when the delegate tool does not work here")
+    else:
+        print("FAIL: step %s failed %d times. Stop and tell the user." % (a.step, d["tries"]))
+    return EXIT_FAIL
+
+
 def cmd_log(a, cfg):
     """Record a step the lead did itself (inline) or a step skipped with a reason; must_differ_from is still enforced."""
     wf, step = get_step(cfg, a.workflow, a.step)
@@ -2339,6 +2514,10 @@ def cmd_log(a, cfg):
             raise KitError("role %s does not allow the lead to do it inline (needs inline: true in the role)" % step["role"])
         if a.vendor not in role["vendors"]:
             raise KitError("vendor %s is not in the vendors of role %s" % (a.vendor, step["role"]))
+        wait = must_wait(cfg, step["role"], task)
+        if wait:
+            print("BLOCKED: " + wait)
+            return EXIT_BLOCKED
         blocked = blocked_vendors(role, read_log(task), a.lead)
         if a.vendor in blocked:
             raise KitError("vendor %s violates must_differ_from (%s)" % (a.vendor, blocked[a.vendor]))
@@ -2413,7 +2592,7 @@ def cmd_report(a, cfg):
         if not fail:
             done[step] = n
         name = "%s %d" % (t["steps"].get(step) or step.replace("_", " ").capitalize(), n)
-        runs.append(dict(own=own, name=name + (" (%s)" % t["failed"] if fail else ""), n=n, fail=fail, vendor=e["vendor"],
+        runs.append(dict(own=own, name=name + (" (%s)" % t["failed"] if fail else ""), n=n, fail=fail, vendor=e.get("worker_vendor") or e["vendor"],
                          tokens=e.get("tokens") or {}, secs=e.get("seconds") or 0,
                          usd=e["usd"] if e.get("usd") is not None else e.get("cost_usd")))
     lead = any(r["own"] and r["tokens"] for r in runs) or rest
@@ -2491,6 +2670,10 @@ def main(argv=None):
     p.add_argument("step", nargs="?")
     p.add_argument("--approved", action="store_true")
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--delegate", action="store_true", help="print a call for the lead's delegate tool instead of starting the CLI")
+    p = command("finish", (), (), ("--task-dir", "--step"), (), help="check and record a worker started through 'run --delegate'")
+    p.add_argument("--ref", help="task id the delegate tool returned")
+    p.add_argument("--failed", help="the worker did not finish: why")
     p = command("log", (), (), ("--task-dir", "--workflow", "--step", "--reason"), ("--level", "--vendor", "--lead", "--workdir", "--base"))
     p.add_argument("--status", choices=("ok", "skip"), default="ok")
     p = command("check", ("level", "workdir"), ["workflow", "step"], help="run the test command of a red/green step and record the result")
@@ -2570,7 +2753,11 @@ def main(argv=None):
             errs = validate(cfg)
             if errs:
                 raise KitError("config error, run 'kit.py validate': " + errs[0])
-        return {"validate": cmd_validate, "plan": cmd_plan, "run": cmd_run, "log": cmd_log, "check": cmd_check, "lint": cmd_lint, "verify": cmd_verify, "checks": cmd_checks, "start": cmd_start,
+        if a.cmd in ("check", "checks", "lint", "verify", "mutate", "ready", "bring-back", "cleanup") and busy_in_worktree(a.task_dir, getattr(a, "workdir", None)):
+            print("BLOCKED: still delegated: %s. Wait for the worker, or stop it, then 'kit.py finish'"
+                  % ", ".join(busy_in_worktree(a.task_dir, getattr(a, "workdir", None))))
+            return EXIT_BLOCKED
+        return {"finish": cmd_finish, "validate": cmd_validate, "plan": cmd_plan, "run": cmd_run, "log": cmd_log, "check": cmd_check, "lint": cmd_lint, "verify": cmd_verify, "checks": cmd_checks, "start": cmd_start,
                 "bring-back": cmd_bring_back, "cleanup": cmd_cleanup, "mutate": cmd_mutate, "explain": cmd_explain, "ready": cmd_ready,
                 "report": cmd_report, "score": cmd_score, "blind": cmd_blind, "panel": cmd_panel, "agree": cmd_agree,
                 "aggregate": cmd_aggregate}[a.cmd](a, cfg)

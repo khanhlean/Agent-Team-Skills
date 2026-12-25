@@ -37,8 +37,13 @@ def messages(session, prices):
         return []
     home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     base = os.path.join(glob.escape(str(home / "projects")), "*", session)
+    return read(glob.glob(base + ".jsonl") + glob.glob(os.path.join(base, "subagents", "*.jsonl")), prices)
+
+
+def read(names, prices):
+    """The same list, from these transcript files."""
     seen = {}
-    for name in glob.glob(base + ".jsonl") + glob.glob(os.path.join(base, "subagents", "*.jsonl")):
+    for name in names:
         with open(name, encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 if '"usage"' not in line:

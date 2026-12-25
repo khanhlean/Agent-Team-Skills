@@ -15,7 +15,7 @@ Engine: `python scripts/kit.py` in this skill's folder (`python3` on Linux). It 
 2. `kit.py plan <workflow> --task-dir <T>`: follow its `Lead notes` (stack guessed wrong: `--stack <x>`, and repeat it on every `run`); show the user the level, a one-line reason and the steps; wait for "ok". Unsure between two levels: the higher one, unless the workflow's skill says otherwise.
 3. Take the steps in order. You never add or drop one on your own.
    - `lead` step: do it yourself. `gate: user`: stop until the user approves.
-   - `role` step: write a context file, then `kit.py run <workflow> <step> --task-dir <T> --context <file>`. In the background when it is long; wait for the exit.
+   - `role` step: write a context file, then `kit.py run <workflow> <step> --task-dir <T> --context <file>`. In the background when it is long; wait for the exit. In EK Code (you have a `delegate_task` tool): add `--delegate` to every `run`, see [docs/delegate.md](docs/delegate.md), so the user sees each worker.
    - Did a role step yourself (only roles with `inline: true`): `kit.py log --workflow <wf> --step <s> --task-dir <T> --vendor <you> --reason "..."`. Skipping one: the same with `--status skip`.
 4. End: paste `kit.py report --task-dir <T> --lang <vi|en>` unchanged into the final report (`vi` when the user writes Vietnamese), also after an early stop. When repeated rounds or failed attempts took more than a third of the cost, add one line on the cause and how to avoid it.
 
@@ -27,6 +27,7 @@ Engine: `python scripts/kit.py` in this skill's folder (`python3` on Linux). It 
 | 10 | the step does not apply | go on |
 | 11 | a person decides | ask the printed question; on yes, rerun with `--approved` |
 | 12 | a gate failed | fix the printed reason. **Never work around it** |
+| 13 | `--delegate`: the worker is yours to start | pass the printed call to `delegate_task`, then `kit.py finish` |
 
 The engine refuses, among others: a FAIL verdict, a changed locked test, a read-only role that edited files, questions without real answers from the user, checks older than the files. `kit.py ready <workflow>` puts it all together: 0 every gate passed, 11 a person decides, 12 do not merge. 0 is not permission to merge; that is the user's to give.
 
@@ -53,5 +54,6 @@ Never an opinion: no suspected cause, no proposed fix. The critic and architect 
 |---|---|
 | A live system is broken, or before proposing a restart, rollback or data fix | [docs/incident.md](docs/incident.md) |
 | Comparing AIs, scores, leaderboard, judge panels | [docs/scoring.md](docs/scoring.md) |
+| You run in EK Code and have `delegate_task` | [docs/delegate.md](docs/delegate.md) |
 | Adding or changing a role, stack, vendor or workflow | [docs/extending.md](docs/extending.md) |
 | A gate's reason is unclear, or what the gates cannot see | [docs/gates.md](docs/gates.md) |

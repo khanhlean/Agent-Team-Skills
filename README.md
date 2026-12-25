@@ -141,6 +141,7 @@ skills/team-core/
 ```
 
 - **Two layers of decision.** The workflow decides *which steps run*, from the level and the conditions. The engine decides *which vendor runs each step*: preferred vendor first, then fallback if a CLI is missing or fails, always respecting `must_differ_from`. The lead may override the vendor with a written reason, but it cannot break the independence rule.
+- **Visible workers in EK Code.** `kit.py run --delegate` hands the prepared call to the lead's `delegate_task` tool, so each worker is a subagent the user can open and stop; `kit.py finish` then applies the same gates. See [docs/delegate.md](skills/team-core/docs/delegate.md).
 - **Blind by construction.** `kit.py run` refuses to send a judge any context that names a vendor or model.
 - **Exit codes:** `0` ok · `1` step failed after the allowed retries · `2` config/argument error · `10` skipped (condition false) · `11` needs user approval.
 

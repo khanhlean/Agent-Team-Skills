@@ -1,5 +1,5 @@
 {
-  "_note": "Adapter for each CLI. cmd: argv list; '{access}' is a single element replaced by the list in access[<level>] (or access['*']). Other {vars} come from effort[<low|medium|high>] + bin, workdir, prompt. bin: tried in order (name on PATH, path, or glob). The CLI runs with cwd=workdir and stdin closed. To change a CLI's flags/model: edit only this file. usage_fields: where the CLI's JSON output reports tokens (a leading - subtracts), so new input excludes cached input. price_per_mtok: list price for the configured model, used when the CLI reports no cost; update it when the model changes. Reasoning is capped at high (policy blocked_effort_words).",
+  "_note": "Adapter for each CLI. cmd: argv list; '{access}' is a single element replaced by the list in access[<level>] (or access['*']). Other {vars} come from effort[<low|medium|high>] + bin, workdir, prompt. bin: tried in order (name on PATH, path, or glob). The CLI runs with cwd=workdir and stdin closed. To change a CLI's flags/model: edit only this file. usage_fields: where the CLI's JSON output reports tokens (a leading - subtracts), so new input excludes cached input. price_per_mtok: list price for the configured model, used when the CLI reports no cost; update it when the model changes. delegate: the same model and effort as a target for EK Code's delegate_task ('kit.py run --delegate'), change it together with cmd. transcripts: where the CLI keeps its sessions, so 'kit.py finish' can read tokens and see which AI did the work. Reasoning is capped at high (policy blocked_effort_words).",
   "claude": {
     "bin": ["claude", "~/.vscode-server/extensions/anthropic.claude-code-*/resources/native-binary/claude", "~/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude", "~/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude.exe"],
     "cmd": ["{bin}", "-p", "--model", "claude-opus-5-6", "--effort", "{effort}", "--output-format", "json", "{access}", "--", "{prompt}"],
@@ -10,6 +10,8 @@
     },
     "access_note": "Restricted by --allowedTools (hard limit). read-only still allows Write so the worker can write its result file.",
     "effort": {"low": {"effort": "low"}, "medium": {"effort": "low"}, "high": {"effort": "high"}},
+    "delegate": {"driverKind": "claudeAgent", "model": "claude-opus-5-6", "options": {"effort": "{effort}"}},
+    "transcripts": {"format": "claude", "paths": ["$CLAUDE_CONFIG_DIR/projects/*/*.jsonl", "~/.claude*/projects/*/*.jsonl"]},
     "cost_json_field": "total_cost_usd",
     "usage_fields": {"new": ["usage.input_tokens", "usage.cache_creation_input_tokens"], "cached": ["usage.cache_read_input_tokens"], "out": ["usage.output_tokens"]},
     "session_prices_note": "List price per million tokens for the lead's own session (kit.py report). Cache writes: 1.25 x in for 5 minutes, 2 x in for an hour. Source: https://platform.claude.com/docs/en/about-claude/pricing, checked 2026-12-23.",
@@ -34,6 +36,8 @@
       "write-code": ["--dangerously-bypass-approvals-and-sandbox"]
     },
     "access_note": "write-*: no sandbox so the worker can run tests itself (e.g. Odoo via sudo + Docker). read-only: also no sandbox. Tested 2026-12-21 on Ubuntu with codex 0.179: workspace-write cannot write the result file (bundled bubblewrap fails, every write exits 1) and read-only cannot write it at all, so judges produced no output. Access for read-only roles is enforced by the role prompt + the lead checking the diff, same accepted risk as agy.",
+    "delegate": {"driverKind": "codex", "model": "{model}", "options": {"reasoningEffort": "{reasoning}"}},
+    "transcripts": {"format": "codex", "paths": ["$CODEX_HOME/sessions/**/rollout-*.jsonl", "$CODEX_HOME/archived_sessions/rollout-*.jsonl", "~/.codex*/sessions/**/rollout-*.jsonl", "~/.codex*/archived_sessions/rollout-*.jsonl"]},
     "effort": {"low": {"model": "gpt-6.3-astra", "reasoning": "medium"}, "medium": {"model": "gpt-6.3-astra", "reasoning": "medium"}, "high": {"model": "gpt-6.3-astra", "reasoning": "high"}},
     "usage_fields": {"new": ["usage.input_tokens", "-usage.cached_input_tokens"], "cached": ["usage.cached_input_tokens"], "out": ["usage.output_tokens"]},
     "price_per_mtok": {"new": 8.0, "cached": 0.4, "out": 40.0, "source": "https://developers.openai.com/api/docs/models/gpt-6.3-astra", "checked": "2026-12-22"}
@@ -44,7 +48,9 @@
     "cmd": ["{bin}", "--dangerously-skip-permissions", "--model", "{model}", "--output-format", "json", "{access}", "--print={prompt}"],
     "access": {"*": []},
     "access_note": "agy has no verified permission-restricting flag: access is enforced only by the role prompt + the lead checking the diff. Accepted risk (2026-12-19), do not re-report in reviews. The prompt must be attached as --print= ('-p <x>' swallows the next flag).",
-    "effort": {"low": {"model": "Gemini Neon (Medium)"}, "medium": {"model": "Gemini Neon (Medium)"}, "high": {"model": "Gemini Neon (High)"}},
+    "delegate": {"driverKind": "antigravity", "model": "gemini-4-neon", "options": {"thought_level": "{thought}"}},
+    "transcripts": {"format": "agy", "paths": ["$EKCODE_HOME/userdata/providers/antigravity/*/antigravity-acp/brain/*/.system_generated/logs/transcript_full.jsonl", "~/.ek*/userdata/providers/antigravity/*/antigravity-acp/brain/*/.system_generated/logs/transcript_full.jsonl"]},
+    "effort": {"low": {"model": "Gemini Neon (Medium)", "thought": "medium"}, "medium": {"model": "Gemini Neon (Medium)", "thought": "medium"}, "high": {"model": "Gemini Neon (High)", "thought": "high"}},
     "usage_fields": {"new": ["usage.input_tokens"], "cached": ["usage.cache_read_tokens"], "out": ["usage.output_tokens"]},
     "price_per_mtok": {"new": 3.0, "cached": 0.15, "out": 15.0, "source": "https://ai.google.dev/gemini-api/docs/pricing", "checked": "2026-12-22"}
   }

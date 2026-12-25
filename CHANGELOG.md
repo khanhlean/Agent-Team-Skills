@@ -2,6 +2,12 @@
 
 All notable changes. Versions follow [Semantic Versioning](https://semver.org); the plugin version in `.claude-plugin/` must match the top entry.
 
+## [0.11.0] - 2026-12-24
+
+### Added
+- `kit.py run --delegate` and `kit.py finish`: in EK Code the workers run as subagents through `delegate_task`, so they show in the Subagents graph and can be opened and stopped. Same vendor choice, gates, log and report. Tokens, cost and the model are read from the transcript of the worker's CLI, which also shows that the right vendor did the work. Without the flag nothing changes. In `vendors.json`, `delegate` holds the provider, model and effort, `transcripts` where the CLI keeps its sessions.
+- `kit.py plan` mentions it when the session runs in EK Code. New exit code 13: start the printed call.
+
 ## [0.10.2] - 2026-12-24
 
 ### Changed
