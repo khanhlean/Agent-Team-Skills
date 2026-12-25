@@ -17,4 +17,4 @@ These cost no AI call. They exist because a lead that grades itself, or a worker
 
 `kit.py ready <wf> --level <L> --workdir <W> --task-dir <T> --base <ref>` puts them together: 0 = every gate passed on the current files, 11 = passed but a person decides (sizes outside `auto_merge`, same-vendor review, a skipped check, a diff bigger than its size), 12 = do not merge, with the reasons. It never merges. An answer of 0 is not permission to merge: that is the user's rule to give.
 
-What it cannot see: a missing check that nobody wrote down as an actor or an AC, a wrong reason given with `explain`, added lines that quietly disable a test, and a `decisions.md` that was made up.
+What it cannot see: with `--delegate`, the effort a worker ran with, and edits outside the worktree; a missing check that nobody wrote down as an actor or an AC, a wrong reason given with `explain`, added lines that quietly disable a test, and a `decisions.md` that was made up.

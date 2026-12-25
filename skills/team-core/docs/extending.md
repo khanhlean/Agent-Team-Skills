@@ -22,7 +22,7 @@ A new team only when the gate differs from all of these. End-user support (print
 | Want | Edit |
 |---|---|
 | New role / change a role's prompt or rules | `roles/<role>.md` (frontmatter + prompt body) |
-| CLI changed flags or model, add a vendor | `vendors.json` |
+| CLI changed flags or model, add a vendor | `vendors.json` (`cmd` and `effort`, and the same model in `delegate` for EK Code) |
 | New process (ops, audit...) | `workflows/<name>.json`, plus a thin skill `skills/team-<name>/` that runs it (naming: `team-code` runs `workflows/code.json`) |
 | Framework knowledge (Odoo, Django...) | `stacks/<name>.json` (`detect` globs, extra `when` per role) + `stacks/<name>.md` (`## all`, `## <role>`, `## lead`) |
 | Retry count, timeout | `policy.json` |
