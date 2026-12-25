@@ -116,8 +116,8 @@ Most of it is optional. Put these in your `AGENTS.md`/`CLAUDE.md` or your enviro
 
 | Component | Version tested | Notes |
 |---|---|---|
-| Python | 3.10 and 3.13 in CI (Linux, Windows, macOS); 3.14 locally | Standard library only. 3.10+ supported |
-| OS | Linux, Windows, macOS (CI) | Developed on Linux; Windows paths supported in `vendors.json` |
+| Python | 3.10 and 3.13 in CI (Linux, Windows); 3.14 locally | Standard library only. 3.10+ supported |
+| OS | Linux, Windows (CI); macOS not tested | Developed on Linux; Windows paths supported in `vendors.json` |
 | Claude Code | 2.1.353 | Lead and worker (`claude -p --output-format json`) |
 | OpenAI Codex CLI | 0.179.0-alpha.5.1 | Worker (`codex exec`) |
 | Google Antigravity CLI (`agy`) | 1.6.1 | Worker (`agy --print`). It has no permission flags, so its access is limited only by the role prompt plus the lead's diff review |
@@ -173,7 +173,7 @@ After scoring: `cd ~/.team-core/data && git pull --rebase && git add scores && g
 | A new process | `skills/team-core/workflows/<name>.json` plus a thin `skills/team-<name>/SKILL.md` |
 | Framework knowledge | `skills/team-core/stacks/<name>.json` + `.md` |
 
-After any change, run `python3 scripts/check_skills.py`, `kit.py validate` and the unit tests. CI runs all three on Linux, Windows and macOS.
+After any change, run `python3 scripts/check_skills.py`, `kit.py validate` and the unit tests. CI runs all three on Linux and Windows.
 
 ## Safety notes
 
