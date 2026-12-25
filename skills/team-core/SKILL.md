@@ -27,13 +27,15 @@ Engine: `python scripts/kit.py` in this skill's folder (`python3` on Linux). It 
 | 10 | the step does not apply | go on |
 | 11 | a person decides | ask the printed question; on yes, rerun with `--approved` |
 | 12 | a gate failed | fix the printed reason. **Never work around it** |
-| 13 | `--delegate`: the worker is yours to start | pass the printed call to `delegate_task`, then `kit.py finish` |
+| 13 | `--delegate`: the worker is yours to start | pass the printed call to `delegate_task` (`DELEGATE:`) or `ek_thread_send` (`CONTINUE:`), then `kit.py finish` |
 
 The engine refuses, among others: a FAIL verdict, a changed locked test, a read-only role that edited files, questions without real answers from the user, checks older than the files. `kit.py ready <workflow>` puts it all together: 0 every gate passed, 11 a person decides, 12 do not merge. 0 is not permission to merge; that is the user's to give.
 
 ## Context file
 
 Facts only: spec path, files and line ranges, the diff scope, repo conventions (test base class, a sample test, traps from AGENTS.md), the narrow test command.
+
+A resumed worker (the step ran before in this task) needs only what is new. `--dry-run` shows whether it will be resumed. A new one also gets the brief of the first round from the engine.
 
 Never an opinion: no suspected cause, no proposed fix. The critic and architect get none of your reasoning, the test writer no expected implementation, the coder no guess at the fix, reviewers the spec, the diff and your real test result. Never name the vendor or model that did the work.
 

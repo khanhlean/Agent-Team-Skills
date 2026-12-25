@@ -25,18 +25,18 @@
     {"id": "approve", "lead": "Show the user the final spec.md and wait for the approval. After it, the rest runs without stops.", "needs": ["spec.md"], "sections": {"spec.md": ["Actors"]}, "levels": ["M", "L", "XL"], "gate": "user"},
     {"id": "tests", "role": "test_writer", "output": "tests_report.md", "levels": ["M", "L", "XL"]},
     {"id": "red", "check": "red", "lead": "Run the tests with 'kit.py check code red' and confirm the new tests FAIL for the right reason (missing behaviour, not an import/syntax error).", "levels": ["M", "L", "XL"]},
-    {"id": "code", "role": "coder", "output": "code_report.md"},
+    {"id": "code", "role": "coder", "output": "code_report.md", "resume": {"max": 2}},
     {"id": "lint", "check": "lint", "lead": "Run 'kit.py lint code' (no AI call). It blocks problems on changed lines and new tests without a reason; older problems are only counted. NO LINT: tell the user in the report and ask whether to add a linter. Run it again after every change, before green and before each review."},
     {"id": "green", "check": "green", "lead": "Run the full test command with 'kit.py check code green'. If red, fix it in a rework round (rules and limit in the team-code skill)."},
     {"id": "verify", "check": "verify", "lead": "Run 'kit.py verify code' (no AI call): the repo's own script starts the real app in isolation and checks the spec. NO VERIFY: say so in the report and ask whether to add one."},
     {"id": "mutation", "check": "mutation", "lead": "Run 'kit.py mutate code' with the narrow test command. For each change no test noticed: add a test that fails for it, or record why it does not matter with 'kit.py explain'. After adding tests, run green and mutate again.", "levels": ["M", "L", "XL"]},
-    {"id": "break", "role": "test_breaker", "output": "break_report.md", "levels": ["M", "L", "XL"], "always_levels": ["L", "XL"],
+    {"id": "break", "role": "test_breaker", "output": "break_report.md", "resume": {"new_levels": ["XL"]}, "levels": ["M", "L", "XL"], "always_levels": ["L", "XL"],
      "when": {
        "paths": ["*security/*", "*auth*", "*permission*", "*controllers/*"],
        "diff_regex": ["^\\+.*\\b\\w*(amount|price|total|discount|tax|balance|refund)\\w*\\s*[-+*/]?=[^=]", "^\\+.*(access|permission|allowed|is_admin|is_manager)"]
      }},
-    {"id": "review", "role": "code_reviewer", "output": "review.md", "fresh": true},
-    {"id": "security", "role": "security_reviewer", "output": "security_review.md", "always_levels": ["L", "XL"],
+    {"id": "review", "role": "code_reviewer", "output": "review.md", "resume": {"new_levels": ["XL"]}, "fresh": true},
+    {"id": "security", "role": "security_reviewer", "output": "security_review.md", "resume": {"new_levels": ["XL"]}, "always_levels": ["L", "XL"],
      "when": {
        "paths": ["*security/*", "*auth*", "*permission*", "*controllers/*", "*.env*", "*docker-compose*", "*Dockerfile*"],
        "diff_regex": ["^\\+.*csrf\\w*\\s*[=:]\\s*(False|false)", "^\\+.*\\.execute\\(", "^\\+.*\\beval\\(", "^\\+.*(password|secret|token|api_key)\\s*[=:]"]
