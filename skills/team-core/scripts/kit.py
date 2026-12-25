@@ -239,7 +239,7 @@ def validate(cfg):
             except (KitError, KeyError, AttributeError, TypeError, ValueError, IndexError):
                 errs.append(w + "delegate needs driverKind, model and options; their {vars} come from every effort level")
         where = v.get("transcripts")
-        if where is not None and not (isinstance(where, dict) and where.get("format") in worker_usage.READERS and isinstance(where.get("paths"), list)
+        if where is not None and not (isinstance(where, dict) and isinstance(where.get("format"), str) and where["format"] in worker_usage.READERS and isinstance(where.get("paths"), list)
                                       and where["paths"] and all(isinstance(x, str) for x in where["paths"])):
             errs.append(w + "transcripts needs a format (%s) and a list of paths" % ", ".join(sorted(worker_usage.READERS)))
         errs += [w + "effort above the cap in policy.json: %r" % t for t in dict.fromkeys(texts)
@@ -487,12 +487,19 @@ def still_delegated(task):
     return sorted(p.stem for p in delegated_path(task, "x").parent.glob("*.json"))
 
 
-def busy_in_worktree(task):
-    """Steps still delegated for this task, or for another task folder on the same worktree."""
+def priced_model(name, vendor, model):
+    """price_per_mtok belongs to the models in vendors.json: another one has no known price."""
+    return bool(vendor.get("delegate")) and any(str(model).startswith(delegate_target(name, vendor, e)["model"]) for e in vendor["effort"])
+
+
+def busy_in_worktree(task, workdir=None):
+    """Steps still delegated for this task, or for another task folder on the same worktree (whatever folder in it they were given)."""
+    def top(p):
+        return (git_root(p) or Path(p)).resolve()
     out = still_delegated(task)
-    workdir = read_start(task).get("workdir")
-    for p in state_dir(task).parent.glob("*/delegated/*.json") if workdir else []:
-        if p.parent != delegated_path(task, "x").parent and Path(read_json(p)["workdir"]) == Path(workdir).resolve():
+    mine = {top(p) for p in (workdir, read_start(task).get("workdir")) if p}
+    for p in state_dir(task).parent.glob("*/delegated/*.json") if mine else []:
+        if p.parent != delegated_path(task, "x").parent and top(read_json(p)["workdir"]) in mine:
             out.append("%s (task %s)" % (p.stem, (p.parent.parent / "task_dir.txt").read_text(encoding="utf-8").strip()))
     return out
 
@@ -2331,7 +2338,9 @@ def cmd_run(a, cfg):
         return EXIT_BLOCKED
     effort = wf["effort"][a.level]
     out = task / step["output"]
-    prompt_file = task / ("%s.prompt.md" % step["id"])
+    call_id = uuid.uuid4().hex
+    # a delegated worker reads its prompt later: its own file, so that no other call can change it in between
+    prompt_file = task / ("%s.%sprompt.md" % (step["id"], call_id[:8] + "." if a.delegate else ""))
     context = Path(a.context).read_text(encoding="utf-8") if a.context else ""
     if as_list(role.get("must_differ_from")):
         hits = blind_hits(cfg, context)
@@ -2393,7 +2402,7 @@ def cmd_run(a, cfg):
         if diversity == "same-vendor":
             reason = "same-vendor fallback (clean context, no other usable vendor; same as %s)" % blocked[v]
         if a.delegate:
-            p, call_id = delegated_path(task, step["id"]), uuid.uuid4().hex
+            p = delegated_path(task, step["id"])
             p.parent.mkdir(exist_ok=True)
             saved = json.dumps(dict(
                 vendor=v, attempt=i, tries=tries, start=time.time(), call=call_id, model=target["model"], old=file_mark(out), role=step["role"], single=bool(a.role), workdir=str(workdir), git_base=a.base,
@@ -2403,6 +2412,7 @@ def cmd_run(a, cfg):
                 with open(p, "x", encoding="utf-8") as fh:  # two calls at the same moment: one of them wins
                     fh.write(saved)
             except FileExistsError:
+                prompt_file.unlink()
                 raise KitError("step %s was delegated by another call just now" % step["id"])
             print("DELEGATE: " + json.dumps(delegate_call(step, role, target, prompt_file, workdir, call_id), ensure_ascii=False))
             print("NEXT: pass this to delegate_task as it is. When the worker has ended: kit.py finish --task-dir %s --step %s --ref <task id>" % (task, step["id"]))
@@ -2459,8 +2469,9 @@ def cmd_finish(a, cfg):
         blocked_by.append("%s did the work, the engine asked for %s. Pass the printed call on as it is" % (worker["vendor"], d["vendor"]))
     secs, why = round(time.time() - d["start"]), a.failed or (0 if ok else "wrong vendor: %s" % worker["vendor"] if wrong else "no new result file")
     other_model = worker and not str(worker["model"]).startswith(d["model"])
-    if other_model and not wrong and not cfg["vendors"][d["vendor"]].get("session_prices"):
-        worker["usd"] = None  # price_per_mtok belongs to the model in vendors.json, not to this one
+    did = cfg["vendors"][worker["vendor"]] if worker else {}
+    if worker and not did.get("session_prices") and not priced_model(worker["vendor"], did, worker["model"]):
+        worker["usd"] = None
     gate.update({k: (worker or {}).get(k) for k in ("tokens", "usd")}, worker_model=(worker or {}).get("model"), seen=bool(worker))
     if wrong:
         gate["worker_vendor"] = worker["vendor"]
@@ -2742,8 +2753,9 @@ def main(argv=None):
             errs = validate(cfg)
             if errs:
                 raise KitError("config error, run 'kit.py validate': " + errs[0])
-        if a.cmd in ("check", "checks", "lint", "verify", "mutate", "ready", "bring-back", "cleanup") and busy_in_worktree(a.task_dir):
-            print("BLOCKED: still delegated: %s. Wait for the worker, or stop it, then 'kit.py finish'" % ", ".join(busy_in_worktree(a.task_dir)))
+        if a.cmd in ("check", "checks", "lint", "verify", "mutate", "ready", "bring-back", "cleanup") and busy_in_worktree(a.task_dir, getattr(a, "workdir", None)):
+            print("BLOCKED: still delegated: %s. Wait for the worker, or stop it, then 'kit.py finish'"
+                  % ", ".join(busy_in_worktree(a.task_dir, getattr(a, "workdir", None))))
             return EXIT_BLOCKED
         return {"finish": cmd_finish, "validate": cmd_validate, "plan": cmd_plan, "run": cmd_run, "log": cmd_log, "check": cmd_check, "lint": cmd_lint, "verify": cmd_verify, "checks": cmd_checks, "start": cmd_start,
                 "bring-back": cmd_bring_back, "cleanup": cmd_cleanup, "mutate": cmd_mutate, "explain": cmd_explain, "ready": cmd_ready,

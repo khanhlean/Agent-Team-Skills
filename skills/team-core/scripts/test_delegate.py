@@ -106,6 +106,33 @@ class Delegate(unittest.TestCase):
         e = kit.read_log(self.task)[-1]
         self.assertEqual((e["tokens"]["new"], e["usd"]), (2000, None))  # the price of 'small' is not known
 
+    def test_another_vendor_on_an_unknown_model_has_no_price(self):
+        """Bug: with both wrong, the report charged the default model's price of the vendor that ran."""
+        call = self.call("write")
+        self.result("w.md")
+        self.transcript("bad", call, model="small")
+        self.assertEqual(self.finish("write")[0], kit.EXIT_BLOCKED)
+        e = kit.read_log(self.task)[-1]
+        self.assertEqual((e["worker_vendor"], e["tokens"]["new"], e["usd"]), ("bad", 2000, None))
+
+    def test_two_calls_at_the_same_moment(self):
+        """Bug: the call that lost had already replaced the prompt of the one that won."""
+        for name in "AB":
+            (self.task.parent / name).write_text("context " + name, encoding="utf-8")
+        won = self.call("write", "--context", str(self.task.parent / "A"))
+        real, seen = kit.read_delegated, []
+
+        def late(task, step):  # the second call looked before the first one was saved
+            seen.append(step)
+            return None if len(seen) == 1 else real(task, step)
+        with mock.patch.object(kit, "read_delegated", late), mock.patch.object(kit, "must_wait", return_value=None):
+            rc, out = self.ask("write", "--context", str(self.task.parent / "B"))
+        self.assertEqual(rc, kit.EXIT_USAGE, out)
+        self.assertIn("just now", out)
+        prompt, = self.task.glob("write.*prompt.md")
+        self.assertIn(str(prompt.resolve()), won["task"])
+        self.assertIn("context A", prompt.read_text(encoding="utf-8"))
+
     def test_without_a_transcript_a_person_decides(self):
         """Actor: a worker on another machine. Nothing shows which AI ran, so ready may not say yes by itself."""
         self.call("write")
@@ -119,9 +146,10 @@ class Delegate(unittest.TestCase):
         call = self.call("write")
         self.assertEqual(call["target"], {"driverKind": "drv", "model": "m-high", "options": {"level": "high"}})
         self.assertEqual((call["role"], call["mode"]), ("implementation", "async"))
-        self.assertIn(str((self.task / "write.prompt.md").resolve()), call["task"])
+        prompt = next(self.task.glob("write.*.prompt.md"))
+        self.assertIn(str(prompt.resolve()), call["task"])
         self.assertIn(str(self.work.resolve()), call["task"])
-        self.assertIn("Output file:", (self.task / "write.prompt.md").read_text(encoding="utf-8"))
+        self.assertIn("Output file:", prompt.read_text(encoding="utf-8"))
         self.assertFalse((self.task / "w.md").exists())  # no CLI was started
         self.assertEqual(kit.read_log(self.task), [])
 
@@ -269,6 +297,23 @@ class Delegate(unittest.TestCase):
         kit.save_start(mine, workdir=str(self.kit))  # another worktree is free
         self.assertNotIn("still delegated", run_cli("--kit", str(self.kit), "cleanup", "--task-dir", str(mine))[1])
 
+    def test_the_same_worktree_through_another_folder(self):
+        """Bug: a reviewer working in a subfolder, or a task that was never started, slipped past the check."""
+        (self.work / "sub").mkdir()
+        rc, out = self.cli("run", "--role", "checker", "--effort", "high", "--workdir", str(self.work / "sub"), "--delegate")
+        self.assertEqual(rc, kit.EXIT_DELEGATE, out)
+        mine, fresh = self.task.parent / "task2", self.task.parent / "task3"
+        kit.save_start(mine, workdir=str(self.work))
+        lint = ("lint", "wf", "--level", "L", "--workdir", str(self.work), "--base", "HEAD", "--task-dir", str(fresh))
+        for args in (("cleanup", "--task-dir", str(mine)), lint):
+            rc, out = run_cli("--kit", str(self.kit), *args)
+            self.assertEqual(rc, kit.EXIT_BLOCKED, out)
+            self.assertIn("still delegated", out)
+        self.result("checker.md", "VERDICT: PASS\n")
+        self.assertEqual(self.finish("checker")[0], 0)
+        for args in (("cleanup", "--task-dir", str(mine)), lint):
+            self.assertNotIn("still delegated", run_cli("--kit", str(self.kit), *args)[1])
+
     def test_dry_run_leaves_nothing_behind(self):
         rc, out = self.ask("write", "--dry-run")  # Actor: a lead that only looks
         self.assertEqual(rc, 0, out)
@@ -309,7 +354,7 @@ class DelegateConfig(unittest.TestCase):
         cfg["vendors"]["codex"]["delegate"]["options"] = {"reasoningEffort": "x{reasoning}"}  # only forbidden once it is filled in
         self.assertTrue(any("'xhigh'" in e for e in kit.validate(cfg)))
         cfg = kit.load()
-        for broken in ({"format": "nope", "paths": ["x"]}, [], {"format": "codex", "paths": [None]}):
+        for broken in ({"format": "nope", "paths": ["x"]}, [], {"format": "codex", "paths": [None]}, {"format": [], "paths": ["x"]}):
             cfg["vendors"]["codex"]["transcripts"] = broken
             self.assertTrue(any("transcripts" in e for e in kit.validate(cfg)), broken)
         for broken in ({}, {"driverKind": "codex", "model": "{nope}", "options": {}}, {"driverKind": "codex", "model": "m", "options": []}):
