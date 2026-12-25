@@ -3,7 +3,7 @@
 A worker started by `kit.py run` is a plain command to EK Code: no card in the Subagents graph, no thread, no stop button. With `--delegate` the engine does everything except starting it, and you start it with `delegate_task`.
 
 1. `kit.py run <workflow> <step> --task-dir <T> --context <file> --delegate`. All gates before a run apply. Exit 13 prints one line `DELEGATE: {...}`, or `CONTINUE: {...}` when the last worker of the step goes on in its thread.
-2. Call `delegate_task` with exactly that JSON; for `CONTINUE`, `ek_thread_send`. Do not change the vendor, model or effort: the engine chose them so that nobody reviews their own work. Two accounts for the same `driverKind` in `orchestrator_capabilities`: ask the user once which one this repo may use, and add its `providerInstanceId` to `target` every time.
+2. Call `delegate_task` with exactly that JSON; for `CONTINUE`, `ek_thread_send`. Do not change the vendor, model or effort: the engine chose them so that nobody reviews their own work. Never use `target.auto`: it picks the vendor again. Two accounts for the same `driverKind` in `orchestrator_capabilities`: ask the user once which this repo may use. If only one, add its `providerInstanceId` to `target` every time, also for the main account: without it EK Code takes your thread's account, then the main one, then the other. If both, leave it out.
 3. End your turn. EK Code wakes you when the worker has ended. Do not poll.
 4. `kit.py finish --task-dir <T> --step <step> --ref <taskId> --thread <childThreadId>`: without `--thread` the next round starts a new worker. It checks the result, verdict, tests and edited files, and logs the run. The exit codes mean the same as for `run`.
 
