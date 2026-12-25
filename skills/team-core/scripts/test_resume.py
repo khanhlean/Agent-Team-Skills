@@ -75,7 +75,7 @@ class Resume(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = root = Path(tmp.name)
+        self.root = root = Path(tmp.name).resolve()  # Windows: the engine prints the long form of RUNNER~1
         self.kit, self.work, self.task = root / "kit", root / "work", root / "task"
         self.kit.mkdir()
         self.work.mkdir()
