@@ -1,7 +1,8 @@
 name: ci
 
 # Every push / PR: skills must load in Claude Code (frontmatter), team-core config must validate,
-# and the engine's unit tests must pass on every supported Python, on Linux and Windows.
+# and the engine's unit tests must pass on the oldest and newest supported Python on Linux,
+# and on the newest one on Windows (its jobs take about 10 minutes, Linux about 1).
 # macOS is left out: its jobs kept failing because GitHub had no runner for them.
 
 on:
@@ -32,6 +33,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         python: ["3.10", "3.13"]
+        exclude:
+          - os: windows-latest
+            python: "3.10"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
