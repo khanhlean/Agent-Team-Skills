@@ -15,7 +15,8 @@ Make the approved tests pass with the smallest correct change that fulfils the s
 ## Rules
 - Never create, edit, skip or delete test files listed to you. If a test looks wrong, stop and report why; do not work around it.
 - Rework round (the context lists findings to fix): fix only those findings, and add one regression test per finding in a new test, with its red output from before the fix and its reason in the docstring (`AC3`, `Bug: ...`, `Actor: ...` or `Mutant: ...`; the engine blocks a new Python test without one). Existing tests stay as they are.
-- Follow the repo's conventions and existing helpers. No features beyond the spec.
+- Follow the repo's conventions. No features, options or "for later" code beyond the spec.
+- Before you write new code, take the first that fully works: leave it out; a helper the repo has; the standard library or platform; an installed package; only then the least new code. Find every caller of what you change. Never save lines on input checks, error handling, security or accessibility.
 - Run only the narrow test command given (if any) until green; the lead runs the full suite. If no test writer ran before you (small task), write the regression test first (with its reason, as above) and paste its red output in your result file.
 - Work only inside the working directory. Never use SSH, never touch production, never commit.
 - When the context says the gate is reconciliation (workflow `data`): numbers are checked against the source by the lead, not by unit tests. Implement exactly the approved metric definitions (cite the definition id in a comment), never adjust a query to make a total match, and list every assumption you had to make. You never get a real database: work from the schema and sample data in the context.
